@@ -4,7 +4,8 @@
 #include "shellmemory.h"
 #include "shell.h"
 
-int MAX_ARGS_SIZE = 3;
+int MAX_ARGS_SIZE = 5;
+int MAX_SET_TOKENS = 5;
 
 int badcommand(){
     printf("Unknown Command\n");
@@ -24,11 +25,29 @@ int print(char* var);
 int run(char* script);
 int badcommandFileDoesNotExist();
 
+
+//FUNCTIONS I'VE ADDED
+int badcommandspecific(char* msg){
+    printf("Bad command: %s\n", msg);
+    return 1;
+}
+
+char* GetAllArgs(int start, char* command_args[], int args_size) {
+    char* fullString = (char*)malloc(101 * sizeof(char));
+    strcpy(fullString, command_args[start]);
+    for (int i = start + 1; i < args_size; i++) {
+	strcat(fullString, " ");
+	strcat(fullString, command_args[i]);
+    }
+
+    return fullString;
+}
+
 // Interpret commands and their arguments
 int interpreter(char* command_args[], int args_size) {
     int i;
 
-    if (args_size < 1 || args_size > MAX_ARGS_SIZE) {
+    if (args_size < 1) {
         return badcommand();
     }
 
@@ -48,8 +67,11 @@ int interpreter(char* command_args[], int args_size) {
 
     } else if (strcmp(command_args[0], "set") == 0) {
         //set
-        if (args_size != 3) return badcommand();	
-        return set(command_args[1], command_args[2]);
+        if (args_size < 3) return badcommand();	
+	if (args_size > 2 + MAX_SET_TOKENS) return badcommandspecific("Too Many Tokens");
+
+	//Concatenating the tokens as a single string to avoid modifying set() for now!
+	return set(command_args[1], GetAllArgs(2, command_args, args_size));
     
     } else if (strcmp(command_args[0], "print") == 0) {
         if (args_size != 2) return badcommand();
@@ -59,6 +81,20 @@ int interpreter(char* command_args[], int args_size) {
         if (args_size != 2) return badcommand();
         return run(command_args[1]);
     
+    } else if (strcmp(command_args[0], "echo") == 0) { 
+	//If Variable (This code is really messy, look to clean this up later)
+	if (command_args[1][0] == '$'){
+	 char variable_name[100];
+	 strcpy(variable_name, &(command_args[1][1]));
+	 char value[101];
+	 strcpy(value, mem_get_value(variable_name));
+	 if (strcmp(value, "Variable does not exist") == 0) print("\n");
+	 else print(value);
+
+	//If String
+	} else printf("%s\n", GetAllArgs(1, command_args, args_size)); 
+
+
     } else return badcommand();
 }
 
