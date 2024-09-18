@@ -32,6 +32,7 @@ int badcommandspecific(char* msg){
     return 1;
 }
 
+//MEMORY LEAK HERE: No clear point where this can be freed later
 char* ConcatArray(int start, char* str_array[], int length) {
     char* fullString = (char*)malloc(101 * sizeof(char));
     strcpy(fullString, str_array[start]);
@@ -71,30 +72,32 @@ int interpreter(char* command_args[], int args_size) {
 	if (args_size > 2 + MAX_SET_TOKENS) return badcommandspecific("Too Many Tokens");
 
 	//Concatenating the tokens as a single string to avoid modifying set() for now!
-	return set(command_args[1], ConcatArray(2, command_args, args_size));
-    
+	char* full_string = ConcatArray(2, command_args, args_size);
+	int errorCode = set(command_args[1], full_string);
+	free((void*)full_string);
+	return errorCode;
 
+    
     } else if (strcmp(command_args[0], "print") == 0) {
         if (args_size != 2) return badcommand();
         return print(command_args[1]);
     
     } else if (strcmp(command_args[0], "run") == 0) {
         if (args_size != 2) return badcommand();
-        return run(command_args[1]);
-    
+        return run(command_args[1]); 
 
     } else if (strcmp(command_args[0], "echo") == 0) { 
 	//If Variable (This code is really messy, look to clean this up later)
+	if (args_size != 2) return badcommand();
 	if (command_args[1][0] == '$'){
-	 char value[101];
-	 strcpy(value, mem_get_value( &(command_args[1][1]) ));
+	  char value[101];
+	  strcpy(value, mem_get_value( &(command_args[1][1]) ));
 
-	 //FIX THIS LATER, I couldn't find the string equality manually for some reason unfortunately. Also, this implementation has an issue that if the user sets a variable's value to the NotFound message, it thinks the variable doesn't exist, though this is a problem with mem_get_value()
-	 if ( strcmp(value, mem_get_value("IMPOSSIBLE VALUE")) == 0 ) printf("\n"); 
-	 else printf("%s\n", value);
+	  if ( strcmp(value, "Variable does not exist") == 0 ) printf("\n"); 
+	  else printf("%s\n", value);
 
-	//If String
-	} else printf("%s\n", ConcatArray(1, command_args, args_size)); 
+	  //If String
+	} else printf("%s\n", command_args[1]); 
 
 
     } else return badcommand();
