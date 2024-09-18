@@ -32,12 +32,12 @@ int badcommandspecific(char* msg){
     return 1;
 }
 
-char* GetAllArgs(int start, char* command_args[], int args_size) {
+char* ConcatArray(int start, char* str_array[], int length) {
     char* fullString = (char*)malloc(101 * sizeof(char));
-    strcpy(fullString, command_args[start]);
-    for (int i = start + 1; i < args_size; i++) {
+    strcpy(fullString, str_array[start]);
+    for (int i = start + 1; i < length; i++) {
 	strcat(fullString, " ");
-	strcat(fullString, command_args[i]);
+	strcat(fullString, str_array[i]);
     }
 
     return fullString;
@@ -71,8 +71,9 @@ int interpreter(char* command_args[], int args_size) {
 	if (args_size > 2 + MAX_SET_TOKENS) return badcommandspecific("Too Many Tokens");
 
 	//Concatenating the tokens as a single string to avoid modifying set() for now!
-	return set(command_args[1], GetAllArgs(2, command_args, args_size));
+	return set(command_args[1], ConcatArray(2, command_args, args_size));
     
+
     } else if (strcmp(command_args[0], "print") == 0) {
         if (args_size != 2) return badcommand();
         return print(command_args[1]);
@@ -81,18 +82,19 @@ int interpreter(char* command_args[], int args_size) {
         if (args_size != 2) return badcommand();
         return run(command_args[1]);
     
+
     } else if (strcmp(command_args[0], "echo") == 0) { 
 	//If Variable (This code is really messy, look to clean this up later)
 	if (command_args[1][0] == '$'){
-	 char variable_name[100];
-	 strcpy(variable_name, &(command_args[1][1]));
 	 char value[101];
-	 strcpy(value, mem_get_value(variable_name));
-	 if (strcmp(value, "Variable does not exist") == 0) print("\n");
-	 else print(value);
+	 strcpy(value, mem_get_value( &(command_args[1][1]) ));
+
+	 //FIX THIS LATER, I couldn't find the string equality manually for some reason unfortunately. Also, this implementation has an issue that if the user sets a variable's value to the NotFound message, it thinks the variable doesn't exist, though this is a problem with mem_get_value()
+	 if ( strcmp(value, mem_get_value("IMPOSSIBLE VALUE")) == 0 ) printf("\n"); 
+	 else printf("%s\n", value);
 
 	//If String
-	} else printf("%s\n", GetAllArgs(1, command_args, args_size)); 
+	} else printf("%s\n", ConcatArray(1, command_args, args_size)); 
 
 
     } else return badcommand();
@@ -106,7 +108,10 @@ help			Displays all the commands\n \
 quit			Exits / terminates the shell with “Bye!”\n \
 set VAR STRING		Assigns a value to shell memory\n \
 print VAR		Displays the STRING assigned to VAR\n \
-run SCRIPT.TXT		Executes the file SCRIPT.TXT\n ";
+run SCRIPT.TXT		Executes the file SCRIPT.TXT\n \
+echo STRING		Displays the input STRING\n \
+echo $VAR		Displays the STRING assigned to VAR\n";
+
     printf("%s\n", help_string);
     return 0;
 }
