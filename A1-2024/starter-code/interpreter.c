@@ -32,7 +32,6 @@ int badcommandspecific(char* msg){
     return 1;
 }
 
-//MEMORY LEAK HERE: No clear point where this can be freed later
 char* ConcatArray(int start, char* str_array[], int length) {
     char* fullString = (char*)malloc(101 * sizeof(char));
     strcpy(fullString, str_array[start]);
