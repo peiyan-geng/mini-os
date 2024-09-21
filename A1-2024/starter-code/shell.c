@@ -24,15 +24,16 @@ int main(int argc, char *argv[]) {
 
     //init shell memory
     mem_init();
-    while(1) {						
-	if (isatty(STDIN_FILENO)) printf("%c", prompt);
+    while (1) {						
+	if (isatty(STDIN_FILENO)) printf("%c ", prompt);
+        if (fgets(userInput, MAX_USER_INPUT-1, stdin) == NULL) {
+	  freopen("/dev/tty", "r", stdin);
+	  continue;
+	}
 
-        fgets(userInput, MAX_USER_INPUT-1, stdin);
         errorCode = parseInput(userInput);
         if (errorCode == -1) exit(99);	// ignore all other errors
         memset(userInput, 0, sizeof(userInput));
-
-	sleep(1);
     }
 
     return 0;
