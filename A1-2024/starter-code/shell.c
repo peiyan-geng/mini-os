@@ -25,15 +25,23 @@ int main(int argc, char *argv[]) {
     //init shell memory
     mem_init();
     while (1) {						
-	if (isatty(STDIN_FILENO)) printf("%c ", prompt);
+        if (isatty(STDIN_FILENO)) printf("%c ", prompt);
         if (fgets(userInput, MAX_USER_INPUT-1, stdin) == NULL) {
-	  freopen("/dev/tty", "r", stdin);
-	  continue;
+	    freopen("/dev/tty", "r", stdin);
+	    continue;
 	}
 
-        errorCode = parseInput(userInput);
-        if (errorCode == -1) exit(99);	// ignore all other errors
-        memset(userInput, 0, sizeof(userInput));
+        char delimit = ';';
+	char command[101];
+	while (1) {
+	    char* token = strtok(userInput, &delimit);
+	    if (token == NULL) break;
+	    strcpy(command, token);
+
+            errorCode = parseInput(command);
+            if (errorCode == -1) exit(99);	// ignore all other errors
+            memset(userInput, 0, sizeof(userInput));
+	}
     }
 
     return 0;
@@ -42,7 +50,7 @@ int main(int argc, char *argv[]) {
 int wordEnding(char c) {
     // You may want to add ';' to this at some point,
     // or you may want to find a different way to implement chains.
-    return c == '\0' || c == '\n' || c == ' ';
+    return c == '\0' || c == '\n' || c == ' ' || c == ';';
 }
 
 int parseInput(char inp[]) {
