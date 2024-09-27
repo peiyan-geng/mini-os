@@ -1,6 +1,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h> 
+#include <dirent.h>
+#include <ctype.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "shellmemory.h"
 #include "shell.h"
 
@@ -23,6 +27,10 @@ int quit();
 int set(char* var, char* value);
 int print(char* var);
 int run(char* script);
+int my_ls();
+int my_mkdir(char* dirNameVar);
+int my_touch(char* fileName);
+int my_cd(char* dirName);
 int badcommandFileDoesNotExist();
 
 
@@ -41,6 +49,39 @@ char* ConcatArray(int start, char* str_array[], int length) {
     }
 
     return fullString;
+}
+
+int compareNames(const struct dirent **a, const struct dirent **b) {
+    const char *str1 = (*a)->d_name;
+    const char *str2 = (*b)->d_name;
+
+    if (isdigit(str1[0]) && isdigit(str2[0])) {
+        return strcmp(str1, str2);
+    } else if (isdigit(str1[0])) {
+        return -1;
+    } else if (isdigit(str2[0])) {
+        return 1;
+    }
+
+    if (tolower(str1[0]) == tolower(str2[0])) {
+        return str1[0] - str2[0];
+    } else {
+        return tolower(str1[0]) - tolower(str2[0]);
+    }
+}
+
+int filterHiddenNames(const struct dirent *dirent) {
+    return dirent->d_name[0] != '.';
+}
+
+int isAlphaNumeric(const char *str) {
+    while (*str) {
+        if (!isalnum((unsigned char)*str)) {
+            return 0; //false
+        }
+        str++;
+    }
+    return 1; //true
 }
 
 // Interpret commands and their arguments
@@ -99,7 +140,28 @@ int interpreter(char* command_args[], int args_size) {
 	} else printf("%s\n", command_args[1]); 
 
 
-    } else return badcommand();
+    }
+    else if (strcmp(command_args[0], "my_ls") == 0) {
+        if (args_size != 1) return badcommand();
+        return my_ls();
+    }
+
+    else if (strcmp(command_args[0], "my_mkdir") == 0) {
+        if (args_size != 2) return badcommand();
+        return my_mkdir(command_args[1]);
+    }
+
+    else if (strcmp(command_args[0], "my_touch") == 0) {
+        if (args_size != 2) return badcommand();
+        return my_touch(command_args[1]);
+    }
+
+    else if (strcmp(command_args[0], "my_cd") == 0) {
+        if (args_size != 2) return badcommand();
+        return my_cd(command_args[1]);
+    }
+
+    else return badcommand();
 }
 
 int help() {
@@ -112,7 +174,11 @@ set VAR STRING		Assigns a value to shell memory\n \
 print VAR		Displays the STRING assigned to VAR\n \
 run SCRIPT.TXT		Executes the file SCRIPT.TXT\n \
 echo STRING		Displays the input STRING\n \
-echo $VAR		Displays the STRING assigned to VAR\n";
+echo $VAR		Displays the STRING assigned to VAR\n \
+my_ls			Displays all files & directories in pwd\n \
+my_mkdir STRING/$VAR	Creates the specified directory in pwd\n \
+my_touch STRING	Creates the specified file in pwd \n \
+my_cd STRING		Changes current directory to STRING\n";
 
     printf("%s\n", help_string);
     return 0;
@@ -168,4 +234,63 @@ int run(char *script) {
     fclose(p);
 
     return errCode;
+}
+
+int my_ls() {
+    struct dirent **fileList;
+    int count;
+
+    count = scandir(".", &fileList, filterHiddenNames, compareNames);
+
+    if (count < 0) {
+        printf("Could not open current directory\n");
+        return 1;
+    }
+
+    for (int i = 0; i < count; i++) {
+        printf("%s\n", fileList[i]->d_name);
+        free(fileList[i]);
+    }
+
+    free(fileList);
+
+    return 0;
+}
+
+int my_mkdir(char *dirNameVar) {
+    // dirNameVar is a variable
+    if (dirNameVar[0] == '$') {
+        char *dirName = dirNameVar + 1;
+        char *mem_dirName = mem_get_value(dirName);
+        if ((strcmp(mem_dirName, "Variable does not exist") == 0) || !(isAlphaNumeric(mem_dirName))) {
+            return badcommandspecific("my_mkdir");
+        }
+        mkdir(mem_dirName, 0755);
+        return 0;
+    }
+    // dirNameVar is a string
+    if (!isAlphaNumeric(dirNameVar)) {
+        return badcommandspecific("my_mkdir");
+    }
+    mkdir(dirNameVar, 0755);
+    return 0;
+}
+
+int my_touch(char *fileName) {
+    if (!isAlphaNumeric(fileName)) {
+        return badcommandspecific("my_touch");
+    }
+    FILE *newFile = fopen(fileName, "w");
+    if (newFile == NULL) {
+        return badcommandspecific("my_touch");
+    }
+    return 0;
+}
+
+int my_cd(char *dirName) {
+    if (!isAlphaNumeric(dirName)) {
+        return badcommandspecific("my_touch");
+    }
+    if (chdir(dirName) != 0) return badcommandspecific("my_touch");
+    return 0;
 }
