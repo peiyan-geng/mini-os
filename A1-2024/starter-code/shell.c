@@ -31,10 +31,9 @@ int main(int argc, char *argv[]) {
 	    continue;
 	}
 
-        char delimit = ';';
 	char command[101];
 	while (1) {
-	    char* token = strtok(userInput, &delimit);
+	    char* token = strtok(userInput, ";");
 	    if (token == NULL) break;
 	    strcpy(command, token);
 
