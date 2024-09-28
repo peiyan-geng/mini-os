@@ -289,8 +289,8 @@ int my_touch(char *fileName) {
 
 int my_cd(char *dirName) {
     if (!isAlphaNumeric(dirName)) {
-        return badcommandspecific("my_touch");
+        return badcommandspecific("my_cd");
     }
-    if (chdir(dirName) != 0) return badcommandspecific("my_touch");
+    if (chdir(dirName) != 0) return badcommandspecific("my_cd");
     return 0;
 }
