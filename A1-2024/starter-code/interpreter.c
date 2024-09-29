@@ -109,7 +109,7 @@ int interpreter(char* command_args[], int args_size) {
     } else if (strcmp(command_args[0], "set") == 0) {
         //set
         if (args_size < 3) return badcommand();	
-	if (args_size > 2 + MAX_SET_TOKENS) return badcommandspecific("Too Many Tokens");
+	if (args_size > 2 + MAX_SET_TOKENS) return badcommandspecific("Too many tokens");
 
 	//Concatenating the tokens as a single string to avoid modifying set() for now!
 	char* full_string = ConcatArray(2, command_args, args_size);
@@ -172,20 +172,14 @@ help			Displays all the commands\n \
 quit			Exits / terminates the shell with “Bye!”\n \
 set VAR STRING		Assigns a value to shell memory\n \
 print VAR		Displays the STRING assigned to VAR\n \
-run SCRIPT.TXT		Executes the file SCRIPT.TXT\n \
-echo STRING		Displays the input STRING\n \
-echo $VAR		Displays the STRING assigned to VAR\n \
-my_ls			Displays all files & directories in pwd\n \
-my_mkdir STRING/$VAR	Creates the specified directory in pwd\n \
-my_touch STRING	Creates the specified file in pwd \n \
-my_cd STRING		Changes current directory to STRING\n";
+run SCRIPT.TXT		Executes the file SCRIPT.TXT\n";
 
     printf("%s\n", help_string);
     return 0;
 }
 
 int quit() {
-    printf("Bye!\n");
+    printf("Bye!");
     exit(0);
 }
 
