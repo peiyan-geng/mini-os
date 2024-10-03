@@ -90,7 +90,9 @@ int interpreter(char* command_args[], int args_size) {
 
     if (args_size < 1) {
         return badcommand();
-    }
+    } else if (args_size > 2 + MAX_SET_TOKENS) {
+        return badcommandspecific("Too many tokens");
+    } 
 
     for (i = 0; i < args_size; i++) { // terminate args at newlines
         command_args[i][strcspn(command_args[i], "\r\n")] = 0;
@@ -109,13 +111,13 @@ int interpreter(char* command_args[], int args_size) {
     } else if (strcmp(command_args[0], "set") == 0) {
         //set
         if (args_size < 3) return badcommand();	
-	if (args_size > 2 + MAX_SET_TOKENS) return badcommandspecific("Too many tokens");
+	    if (args_size > 2 + MAX_SET_TOKENS) return badcommandspecific("Too many tokens"); //AN UNKNOWN COMMAND WITH >7 TOKENS SHOULD HIT YOU WITH THIS? WHY???
 
-	//Concatenating the tokens as a single string to avoid modifying set() for now!
-	char* full_string = ConcatArray(2, command_args, args_size);
-	int errorCode = set(command_args[1], full_string);
-	free((void*)full_string);
-	return errorCode;
+	    //Concatenating the tokens as a single string to avoid modifying set() for now!
+	    char* full_string = ConcatArray(2, command_args, args_size);
+	    int errorCode = set(command_args[1], full_string);
+	    free((void*)full_string);
+	    return errorCode;
 
     
     } else if (strcmp(command_args[0], "print") == 0) {
