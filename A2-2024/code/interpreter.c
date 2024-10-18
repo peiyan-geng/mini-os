@@ -39,12 +39,12 @@ int badcommandFileDoesNotExist();
 
 typedef struct {
     uint32_t pid;              // Unique process ID
-    uint32_t start_position;   // Start position in Shell memory
-    uint32_t length;           // Length of script (number of instructions)
-    uint32_t program_counter;  // Current instruction to execute
+    uint32_t start_position;   // Start position in shell memory
+    uint32_t length;           // Length of script
+    uint32_t program_counter;  // Current line to execute
 } PCB;
 
-// Global variable to keep track of next available PID
+// Global var to keep track of next available PID
 static uint32_t next_pid = 1;
 
 // Function to create new PCB
