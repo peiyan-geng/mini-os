@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <stdint.h>
 #include "shellmemory.h"
 #include "shell.h"
 
@@ -27,12 +28,34 @@ int quit();
 int set(char* var, char* value);
 int print(char* var);
 int run(char* script);
+int _run(char* script);
 int my_ls();
 int my_mkdir(char* dirNameVar);
 int my_touch(char* fileName);
 int my_cd(char* dirName);
 int badcommandFileDoesNotExist();
 
+//CUSTOM DATA STRUCTURES
+
+typedef struct {
+    uint32_t pid;              // Unique process ID
+    uint32_t start_position;   // Start position in Shell memory
+    uint32_t length;           // Length of script (number of instructions)
+    uint32_t program_counter;  // Current instruction to execute
+} PCB;
+
+// Global variable to keep track of next available PID
+static uint32_t next_pid = 1;
+
+// Function to create new PCB
+PCB create_pcb(uint32_t start_position, uint32_t length) {
+    PCB new_pcb;
+    new_pcb.pid = next_pid++;
+    new_pcb.start_position = start_position;
+    new_pcb.length = length;
+    new_pcb.program_counter = 0;
+    return new_pcb;
+}
 
 //FUNCTIONS I'VE ADDED
 int badcommandspecific(char* msg){
@@ -63,11 +86,12 @@ int compareNames(const struct dirent **a, const struct dirent **b) {
         return 1;
     }
 
-    if (tolower(str1[0]) == tolower(str2[0])) {
-        return str1[0] - str2[0];
-    } else {
-        return tolower(str1[0]) - tolower(str2[0]);
+    int caseInsensitiveCompare = strcasecmp(str1, str2);
+    if (caseInsensitiveCompare != 0) {
+        return caseInsensitiveCompare;
     }
+
+    return strcmp(str1, str2);
 }
 
 int filterHiddenNames(const struct dirent *dirent) {
@@ -128,7 +152,12 @@ int interpreter(char* command_args[], int args_size) {
         if (args_size != 2) return badcommand();
         return run(command_args[1]); 
 
-    } else if (strcmp(command_args[0], "echo") == 0) { 
+    } 
+    else if (strcmp(command_args[0], "_run") == 0) {
+        if (args_size != 2) return badcommand();
+        return _run(command_args[1]);
+    }
+    else if (strcmp(command_args[0], "echo") == 0) { 
 	//If Variable (This code is really messy, look to clean this up later)
 	if (args_size != 2) return badcommand();
 	if (command_args[1][0] == '$'){
@@ -207,7 +236,7 @@ int print(char *var) {
     return 0;
 }
 
-int run(char *script) {
+int _run(char *script) {
     int errCode = 0;
     char line[MAX_USER_INPUT];
     FILE *p = fopen(script, "rt");  // the program is in a file
@@ -228,6 +257,46 @@ int run(char *script) {
     }
 
     fclose(p);
+
+    return errCode;
+}
+
+int run(char *script) {
+    int errCode = 0;
+    char line[MAX_USER_INPUT];
+    int lineCount = 0;
+    FILE *p = fopen(script, "rt");
+    
+    if (p == NULL) {
+        return badcommandFileDoesNotExist();
+    }
+
+    // Count number of lines in file and load into memory
+    while (fgets(line, MAX_USER_INPUT-1, p) != NULL && lineCount < 100) {
+        line[strcspn(line, "\n")] = 0;
+        
+        char varName[14]; // Maximum of 100 lines per script: 2 extra characters needed for indexing
+        snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d", lineCount);
+        mem_set_value(varName, line);
+        
+        lineCount++;
+    }
+
+    fclose(p);
+
+    // Execute each line from shell memory
+    for (int i = 0; i < lineCount; i++) {
+        char varName[20];
+        snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d", i);
+        char *scriptLine = mem_get_value(varName);
+        
+        if (strcmp(scriptLine, "Variable does not exist") != 0) {
+            errCode = parseInput(scriptLine);
+            // Continue executing next lines
+        }
+        
+        free(scriptLine);
+    }
 
     return errCode;
 }
