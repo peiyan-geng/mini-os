@@ -9,9 +9,47 @@
 #include "shellmemory.h"
 #include "shell.h"
 
-int MAX_ARGS_SIZE = 5;
-int MAX_SET_TOKENS = 5;
+#define MAX_ARGS_SIZE 5
+#define MAX_SET_TOKENS 5
+#define MAX_SCRIPT_LINES 100
+#define SHELL_MEMORY_SIZE 1000
 
+// PCB singly linked list
+typedef struct PCB { //using uint since we only need positive numbers for the process ID
+    uint32_t pid;
+    uint32_t start_position;
+    uint32_t length;
+    uint32_t program_counter;
+    struct PCB *next;
+} PCB;
+
+// Global variables
+static uint32_t next_pid = 1;
+PCB *ready_queue_head = NULL;
+
+// Function prototypes
+int badcommand();
+int badcommandFileDoesNotExist();
+int help();
+int quit();
+int set(char* var, char* value);
+int print(char* var);
+int _run(char* script);
+int run(char* script);
+int my_ls();
+int my_mkdir(char* dirNameVar);
+int my_touch(char* fileName);
+int my_cd(char* dirName);
+
+// PCB function prototypes
+PCB* createPcb(uint32_t start_position, uint32_t length);
+void addToReadyQueue(PCB *pcb);
+void removeFromReadyQueue(PCB *pcb);
+int loadScript(char *script);
+int executeProcess(PCB *pcb);
+void cleanupProcess(PCB *pcb);
+
+// ERRORS
 int badcommand(){
     printf("Unknown Command\n");
     return 1;
@@ -23,42 +61,8 @@ int badcommandFileDoesNotExist(){
     return 3;
 }
 
-int help();
-int quit();
-int set(char* var, char* value);
-int print(char* var);
-int run(char* script);
-int _run(char* script);
-int my_ls();
-int my_mkdir(char* dirNameVar);
-int my_touch(char* fileName);
-int my_cd(char* dirName);
-int badcommandFileDoesNotExist();
-
-//CUSTOM DATA STRUCTURES
-
-typedef struct {
-    uint32_t pid;              // Unique process ID
-    uint32_t start_position;   // Start position in shell memory
-    uint32_t length;           // Length of script
-    uint32_t program_counter;  // Current line to execute
-} PCB;
-
-// Global var to keep track of next available PID
-static uint32_t next_pid = 1;
-
-// Function to create new PCB
-PCB create_pcb(uint32_t start_position, uint32_t length) {
-    PCB new_pcb;
-    new_pcb.pid = next_pid++;
-    new_pcb.start_position = start_position;
-    new_pcb.length = length;
-    new_pcb.program_counter = 0;
-    return new_pcb;
-}
-
 //FUNCTIONS I'VE ADDED
-int badcommandspecific(char* msg){
+int badcommandspecific(char* msg) {
     printf("Bad command: %s\n", msg);
     return 1;
 }
@@ -67,8 +71,8 @@ char* ConcatArray(int start, char* str_array[], int length) {
     char* fullString = (char*)malloc(101 * sizeof(char));
     strcpy(fullString, str_array[start]);
     for (int i = start + 1; i < length; i++) {
-	strcat(fullString, " ");
-	strcat(fullString, str_array[i]);
+        strcat(fullString, " ");
+        strcat(fullString, str_array[i]);
     }
 
     return fullString;
@@ -80,9 +84,13 @@ int compareNames(const struct dirent **a, const struct dirent **b) {
 
     if (isdigit(str1[0]) && isdigit(str2[0])) {
         return strcmp(str1, str2);
-    } else if (isdigit(str1[0])) {
+    }
+
+    else if (isdigit(str1[0])) {
         return -1;
-    } else if (isdigit(str2[0])) {
+    }
+
+    else if (isdigit(str2[0])) {
         return 1;
     }
 
@@ -114,7 +122,9 @@ int interpreter(char* command_args[], int args_size) {
 
     if (args_size < 1) {
         return badcommand();
-    } else if (args_size > 2 + MAX_SET_TOKENS) {
+    } 
+
+    else if (args_size > 2 + MAX_SET_TOKENS) {
         return badcommandspecific("Too many tokens");
     } 
 
@@ -126,13 +136,16 @@ int interpreter(char* command_args[], int args_size) {
         //help
         if (args_size != 1) return badcommand();
         return help();
-    
-    } else if (strcmp(command_args[0], "quit") == 0) {
+    } 
+
+    else if (strcmp(command_args[0], "quit") == 0) {
         //quit
         if (args_size != 1) return badcommand();
         return quit();
 
-    } else if (strcmp(command_args[0], "set") == 0) {
+    } 
+
+    else if (strcmp(command_args[0], "set") == 0) {
         //set
         if (args_size < 3) return badcommand();	
 	    if (args_size > 2 + MAX_SET_TOKENS) return badcommandspecific("Too many tokens"); //AN UNKNOWN COMMAND WITH >7 TOKENS SHOULD HIT YOU WITH THIS? WHY???
@@ -142,36 +155,37 @@ int interpreter(char* command_args[], int args_size) {
 	    int errorCode = set(command_args[1], full_string);
 	    free((void*)full_string);
 	    return errorCode;
+    }
 
-    
-    } else if (strcmp(command_args[0], "print") == 0) {
+    else if (strcmp(command_args[0], "print") == 0) {
         if (args_size != 2) return badcommand();
         return print(command_args[1]);
     
-    } else if (strcmp(command_args[0], "run") == 0) {
-        if (args_size != 2) return badcommand();
-        return run(command_args[1]); 
+    }
 
-    } 
     else if (strcmp(command_args[0], "_run") == 0) {
         if (args_size != 2) return badcommand();
-        return _run(command_args[1]);
+        return _run(command_args[1]); 
     }
+
+    else if (strcmp(command_args[0], "run") == 0) {
+        if (args_size != 2) return badcommand();
+        return run(command_args[1]);
+    }
+
     else if (strcmp(command_args[0], "echo") == 0) { 
-	//If Variable (This code is really messy, look to clean this up later)
-	if (args_size != 2) return badcommand();
-	if (command_args[1][0] == '$'){
-	  char value[101];
-	  strcpy(value, mem_get_value( &(command_args[1][1]) ));
+        //If Variable (This code is really messy, look to clean this up later)
+        if (args_size != 2) return badcommand();
+        if (command_args[1][0] == '$'){
+            char value[101];
+            strcpy(value, mem_get_value( &(command_args[1][1]) ));
 
-	  if ( strcmp(value, "Variable does not exist") == 0 ) printf("\n"); 
-	  else printf("%s\n", value);
-
-	  //If String
-	} else printf("%s\n", command_args[1]); 
-
-
+            if ( strcmp(value, "Variable does not exist") == 0 ) printf("\n"); 
+            else printf("%s\n", value);
+        } 
+        else printf("%s\n", command_args[1]); 
     }
+
     else if (strcmp(command_args[0], "my_ls") == 0) {
         if (args_size != 1) return badcommand();
         return my_ls();
@@ -194,6 +208,8 @@ int interpreter(char* command_args[], int args_size) {
 
     else return badcommand();
 }
+
+// SHELL FUNCTIONS
 
 int help() {
 
@@ -262,42 +278,17 @@ int _run(char *script) {
 }
 
 int run(char *script) {
-    int errCode = 0;
-    char line[MAX_USER_INPUT];
-    int lineCount = 0;
-    FILE *p = fopen(script, "rt");
-    
-    if (p == NULL) {
+    int start_position = loadScript(script);
+    if (start_position < 0) {
         return badcommandFileDoesNotExist();
     }
 
-    // Count number of lines in file and load into memory
-    while (fgets(line, MAX_USER_INPUT-1, p) != NULL && lineCount < 100) {
-        line[strcspn(line, "\n")] = 0;
-        
-        char varName[14]; // Maximum of 100 lines per script: 2 extra characters needed for indexing
-        snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d", lineCount);
-        mem_set_value(varName, line);
-        
-        lineCount++;
-    }
+    PCB *pcb = createPcb(start_position, MAX_SCRIPT_LINES);
+    addToReadyQueue(pcb);
 
-    fclose(p);
+    int errCode = executeProcess(pcb);
 
-    // Execute each line from shell memory
-    for (int i = 0; i < lineCount; i++) {
-        char varName[20];
-        snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d", i);
-        char *scriptLine = mem_get_value(varName);
-        
-        if (strcmp(scriptLine, "Variable does not exist") != 0) {
-            errCode = parseInput(scriptLine);
-            // Continue executing next lines
-        }
-        
-        free(scriptLine);
-    }
-
+    cleanupProcess(pcb);
     return errCode;
 }
 
@@ -358,4 +349,103 @@ int my_cd(char *dirName) {
     }
     if (chdir(dirName) != 0) return badcommandspecific("my_cd");
     return 0;
+}
+
+// Process management functions
+PCB* createPcb(uint32_t start_position, uint32_t length) {
+    PCB* new_pcb = (PCB*)malloc(sizeof(PCB));
+    if (new_pcb == NULL) {
+        return NULL;
+    }
+    new_pcb->pid = next_pid++;
+    new_pcb->start_position = start_position;
+    new_pcb->length = length;
+    new_pcb->program_counter = 0;
+    new_pcb->next = NULL;
+    return new_pcb;
+}
+
+void addToReadyQueue(PCB *pcb) {
+    if (ready_queue_head == NULL) {
+        ready_queue_head = pcb;
+    } else {
+        PCB *current = ready_queue_head;
+        while (current->next != NULL) {
+            current = current->next;
+        }
+        current->next = pcb;
+    }
+}
+
+void removeFromReadyQueue(PCB *pcb) {
+    if (ready_queue_head == pcb) {
+        ready_queue_head = pcb->next;
+    } else {
+        PCB *current = ready_queue_head;
+        while (current->next != pcb) {
+            current = current->next;
+        }
+        current->next = pcb->next;
+    }
+}
+
+int loadScript(char *script) {
+    FILE *p = fopen(script, "rt");
+    if (p == NULL) {
+        return -1;
+    }
+
+    char line[MAX_USER_INPUT];
+    int lineCount = 0;
+    int start_position = SHELL_MEMORY_SIZE - MAX_SCRIPT_LINES;
+
+    while (fgets(line, MAX_USER_INPUT-1, p) != NULL && lineCount < MAX_SCRIPT_LINES) {
+        line[strcspn(line, "\n")] = 0;
+        
+        char varName[20];
+        snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d", start_position + lineCount);
+        mem_set_value(varName, line);
+        
+        lineCount++;
+    }
+
+    fclose(p);
+    return start_position;
+}
+
+
+int executeProcess(PCB *pcb) {
+    int errCode = 0;
+    char varName[20];
+    char *scriptLine;
+
+    while (pcb->program_counter < pcb->length) {
+        snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d", pcb->start_position + pcb->program_counter);
+        scriptLine = mem_get_value(varName);
+        
+        if (strcmp(scriptLine, "Variable does not exist") != 0) {
+            errCode = parseInput(scriptLine);
+            if (errCode == -1) {
+                return errCode;
+            }
+        }
+        
+        pcb->program_counter++;
+    }
+
+    return errCode;
+}
+
+void cleanupProcess(PCB *pcb) {
+    if (pcb == NULL) {
+        return;
+    }
+
+    for (uint32_t i = 0; i < pcb->length; i++) {
+        char varName[20];
+        snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d", pcb->start_position + i);
+        mem_set_value(varName, "none");
+    }
+    removeFromReadyQueue(pcb);
+    free(pcb);
 }
