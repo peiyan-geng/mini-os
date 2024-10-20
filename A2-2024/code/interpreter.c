@@ -12,6 +12,7 @@
 #define MAX_ARGS_SIZE 5
 #define MAX_SET_TOKENS 5
 #define MAX_SCRIPT_LINES 100
+#define SCRIPT_MEMORY_PARTITION_SIZE 1000
 #define SHELL_MEMORY_SIZE 1000
 
 // PCB singly linked list
@@ -45,9 +46,14 @@ int my_cd(char* dirName);
 PCB* createPcb(uint32_t start_position, uint32_t length);
 void addToReadyQueue(PCB *pcb);
 void removeFromReadyQueue(PCB *pcb);
-int loadScript(char *script);
+int loadScript(char *script, int partition);
 int executeProcess(PCB *pcb);
 void cleanupProcess(PCB *pcb);
+
+// Process management prototypes
+int exec(char *args[], int num_args);
+int fcfs_schedule(PCB *processes[], int num_processes);
+int executeSingleInstruction(PCB *pcb);
 
 // ERRORS
 int badcommand(){
@@ -206,6 +212,13 @@ int interpreter(char* command_args[], int args_size) {
         return my_cd(command_args[1]);
     }
 
+    else if (strcmp(command_args[0], "exec") == 0) {
+        if (args_size < 3 || args_size > 5) {
+            return badcommandspecific("exec: Invalid number of arguments");
+        }
+        return exec(command_args, args_size);
+    }
+
     else return badcommand();
 }
 
@@ -278,7 +291,7 @@ int _run(char *script) {
 }
 
 int run(char *script) {
-    int start_position = loadScript(script);
+    int start_position = loadScript(script, 0);
     if (start_position < 0) {
         return badcommandFileDoesNotExist();
     }
@@ -366,6 +379,8 @@ PCB* createPcb(uint32_t start_position, uint32_t length) {
 }
 
 void addToReadyQueue(PCB *pcb) {
+    if (pcb == NULL) return;
+    
     if (ready_queue_head == NULL) {
         ready_queue_head = pcb;
     } else {
@@ -375,21 +390,28 @@ void addToReadyQueue(PCB *pcb) {
         }
         current->next = pcb;
     }
+    pcb->next = NULL;
 }
 
 void removeFromReadyQueue(PCB *pcb) {
+    if (pcb == NULL || ready_queue_head == NULL) return;
+
     if (ready_queue_head == pcb) {
-        ready_queue_head = pcb->next;
-    } else {
-        PCB *current = ready_queue_head;
-        while (current->next != pcb) {
-            current = current->next;
-        }
+        ready_queue_head = ready_queue_head->next;
+        return;
+    }
+
+    PCB *current = ready_queue_head;
+    while (current->next != NULL && current->next != pcb) {
+        current = current->next;
+    }
+
+    if (current->next == pcb) {
         current->next = pcb->next;
     }
 }
 
-int loadScript(char *script) {
+int loadScript(char *script, int partition) {
     FILE *p = fopen(script, "rt");
     if (p == NULL) {
         return -1;
@@ -397,10 +419,13 @@ int loadScript(char *script) {
 
     char line[MAX_USER_INPUT];
     int lineCount = 0;
-    int start_position = SHELL_MEMORY_SIZE - MAX_SCRIPT_LINES;
+    int start_position = partition * SCRIPT_MEMORY_PARTITION_SIZE;
 
     while (fgets(line, MAX_USER_INPUT-1, p) != NULL && lineCount < MAX_SCRIPT_LINES) {
-        line[strcspn(line, "\n")] = 0;
+        size_t len = strlen(line);
+        if (len > 0 && line[len-1] == '\n') {
+            line[len-1] = '\0';
+        }
         
         char varName[20];
         snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d", start_position + lineCount);
@@ -413,17 +438,20 @@ int loadScript(char *script) {
     return start_position;
 }
 
-
 int executeProcess(PCB *pcb) {
     int errCode = 0;
     char varName[20];
     char *scriptLine;
 
-    while (pcb->program_counter < pcb->length) {
+    while (1) {
         snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d", pcb->start_position + pcb->program_counter);
         scriptLine = mem_get_value(varName);
         
-        if (strcmp(scriptLine, "Variable does not exist") != 0) {
+        if (strcmp(scriptLine, "Variable does not exist") == 0) {
+            break;
+        }
+
+        if (strlen(scriptLine) > 0) {
             errCode = parseInput(scriptLine);
             if (errCode == -1) {
                 return errCode;
@@ -441,11 +469,88 @@ void cleanupProcess(PCB *pcb) {
         return;
     }
 
-    for (uint32_t i = 0; i < pcb->length; i++) {
+    for (uint32_t i = 0; i < SCRIPT_MEMORY_PARTITION_SIZE; i++) {
         char varName[20];
         snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d", pcb->start_position + i);
-        mem_set_value(varName, "none");
+        mem_set_value(varName, "");
     }
+
     removeFromReadyQueue(pcb);
     free(pcb);
+}
+
+int exec(char *args[], int num_args) {
+    char *policy = args[num_args - 1];
+    int num_programs = num_args - 2;
+    PCB *processes[3] = {NULL};
+
+    if (num_programs < 1 || num_programs > 3) {
+        return badcommandspecific("exec: Invalid number of programs (1-3 allowed)");
+    }
+
+    if (strcmp(policy, "FCFS") != 0) {
+        return badcommandspecific("exec: Unsupported scheduling policy");
+    }
+
+    for (int i = 1; i <= num_programs; i++) {
+        for (int j = i + 1; j <= num_programs; j++) {
+            if (strcmp(args[i], args[j]) == 0) {
+                return badcommandspecific("exec: Duplicate program names not allowed");
+            }
+        }
+    }
+
+    ready_queue_head = NULL;
+
+    for (int i = 0; i < num_programs; i++) {
+        int start_position = loadScript(args[i + 1], i);
+        if (start_position < 0) {
+            for (int j = 0; j < i; j++) {
+                if (processes[j] != NULL) {
+                    cleanupProcess(processes[j]);
+                }
+            }
+            return badcommandFileDoesNotExist();
+        }
+
+        processes[i] = createPcb(start_position, MAX_SCRIPT_LINES);
+        if (processes[i] == NULL) {
+            for (int j = 0; j < i; j++) {
+                if (processes[j] != NULL) {
+                    cleanupProcess(processes[j]);
+                }
+            }
+            return badcommandspecific("exec: Failed to create PCB");
+        }
+
+        addToReadyQueue(processes[i]);
+    }
+
+    int result = fcfs_schedule(processes, num_programs);
+
+    for (int i = 0; i < num_programs; i++) {
+        if (processes[i] != NULL) {
+            cleanupProcess(processes[i]);
+            processes[i] = NULL;
+        }
+    }
+
+    ready_queue_head = NULL;
+
+    return result;
+}
+
+int fcfs_schedule(PCB *processes[], int num_processes) {
+    int errCode = 0;
+    PCB *current = ready_queue_head;
+
+    while (current != NULL) {
+        errCode = executeProcess(current);
+        if (errCode == -1) {
+            break;
+        }
+        current = current->next;
+    }
+
+    return errCode;
 }
