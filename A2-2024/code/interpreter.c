@@ -53,7 +53,6 @@ void cleanupProcess(PCB *pcb);
 // Process management prototypes
 int exec(char *args[], int num_args);
 int fcfs_schedule(PCB *processes[], int num_processes);
-int executeSingleInstruction(PCB *pcb);
 
 // ERRORS
 int badcommand(){
@@ -214,7 +213,7 @@ int interpreter(char* command_args[], int args_size) {
 
     else if (strcmp(command_args[0], "exec") == 0) {
         if (args_size < 3 || args_size > 5) {
-            return badcommandspecific("exec: Invalid number of arguments");
+            return badcommandspecific("exec - invalid number of arguments");
         }
         return exec(command_args, args_size);
     }
@@ -482,20 +481,25 @@ void cleanupProcess(PCB *pcb) {
 int exec(char *args[], int num_args) {
     char *policy = args[num_args - 1];
     int num_programs = num_args - 2;
-    PCB *processes[3] = {NULL};
 
     if (num_programs < 1 || num_programs > 3) {
-        return badcommandspecific("exec: Invalid number of programs (1-3 allowed)");
+        return badcommandspecific("exec - invalid number of programs (1-3 allowed)");
     }
 
-    if (strcmp(policy, "FCFS") != 0) {
-        return badcommandspecific("exec: Unsupported scheduling policy");
+    if (strcmp(policy, "FCFS") != 0) { // Add other policies here
+        return badcommandspecific("exec - unsupported scheduling policy");
+    }
+
+    PCB **processes = malloc(num_programs * sizeof(PCB *));
+    if (processes == NULL) {
+        return badcommandspecific("exec - failed to allocate memory for processes");
     }
 
     for (int i = 1; i <= num_programs; i++) {
         for (int j = i + 1; j <= num_programs; j++) {
             if (strcmp(args[i], args[j]) == 0) {
-                return badcommandspecific("exec: Duplicate program names not allowed");
+                free(processes);
+                return badcommandspecific("exec - duplicate program names not allowed");
             }
         }
     }
@@ -510,6 +514,7 @@ int exec(char *args[], int num_args) {
                     cleanupProcess(processes[j]);
                 }
             }
+            free(processes);
             return badcommandFileDoesNotExist();
         }
 
@@ -520,7 +525,8 @@ int exec(char *args[], int num_args) {
                     cleanupProcess(processes[j]);
                 }
             }
-            return badcommandspecific("exec: Failed to create PCB");
+            free(processes);
+            return badcommandspecific("exec - failed to create PCB");
         }
 
         addToReadyQueue(processes[i]);
@@ -531,10 +537,10 @@ int exec(char *args[], int num_args) {
     for (int i = 0; i < num_programs; i++) {
         if (processes[i] != NULL) {
             cleanupProcess(processes[i]);
-            processes[i] = NULL;
         }
     }
 
+    free(processes);
     ready_queue_head = NULL;
 
     return result;
