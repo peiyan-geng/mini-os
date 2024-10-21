@@ -24,6 +24,9 @@ typedef struct PCB { //using uint since we only need positive numbers for the pr
     uint32_t length;
     uint32_t program_counter;
     int partition;
+
+    int job_length_score;
+
     struct PCB *next;
 } PCB;
 
@@ -51,11 +54,17 @@ void addToReadyQueue(PCB *pcb);
 void removeFromReadyQueue(PCB *pcb);
 int loadScript(char *script, int partition);
 int executeProcess(PCB *pcb);
+int executeSingleCommand(PCB *pcb);
 void cleanupProcess(PCB *pcb);
 
 // Process management prototypes
 int exec(char *args[], int num_args);
 int fcfs_schedule(PCB *processes[], int num_processes);
+int sjf_schedule(PCB *processes[], int num_processes);
+int rr_schedule(PCB *processes[], int num_processes, int steps);
+int aging_schedule(PCB *processes[], int num_processes);
+
+void pcb_insertion_sort(PCB *processes[], int num_processes);
 
 // ERRORS
 int badcommand(){
@@ -371,6 +380,7 @@ PCB* createPcb(uint32_t start_position, int partition) {
     new_pcb->length = script_lengths[partition];
     new_pcb->program_counter = 0;
     new_pcb->partition = partition;
+    new_pcb->job_length_score = new_pcb->length;
     new_pcb->next = NULL;
     return new_pcb;
 }
@@ -463,6 +473,28 @@ int executeProcess(PCB *pcb) {
     return errCode;
 }
 
+//@NEW
+int executeSingleCommand(PCB *pcb) {
+    int errCode = 0;
+    char varName[20];
+    char *scriptLine;
+
+    if (pcb->program_counter >= pcb->length) return 2;
+
+    snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d_%d", pcb->partition, pcb->program_counter);
+    scriptLine = mem_get_value(varName);
+
+    if (strcmp(scriptLine, "Variable does not exist") == 0) {
+        return 1;
+    }
+
+    if (strlen(scriptLine) > 0) {
+        errCode = parseInput(scriptLine);
+        pcb->program_counter++;
+        return errCode;
+    }
+}
+
 void cleanupProcess(PCB *pcb) {
     if (pcb == NULL) {
         return;
@@ -536,7 +568,14 @@ int exec(char *args[], int num_args) {
         addToReadyQueue(processes[i]);
     }
 
-    int result = fcfs_schedule(processes, num_programs);
+
+    //Arguably bad because it forces us to check the result twice, but might be necessary to throw error early
+    //Could avoid this problem by using a switch case, but that would require storing the comparison as a char/int up top
+    int result;
+    if (strcmp(policy, "FCFS") == 0) result = fcfs_schedule(processes, num_programs);
+    else if (strcmp(policy, "SJF") == 0) result = sjf_schedule(processes, num_programs);
+    else if (strcmp(policy, "RR") == 0) result = rr_schedule(processes, num_programs, 2);
+    else if (strcmp(policy, "AGING") == 0) result = aging_schedule(processes, num_programs);
 
     PCB *current = ready_queue_head;
     while (current != NULL) {
@@ -564,4 +603,85 @@ int fcfs_schedule(PCB *processes[], int num_processes) {
     }
 
     return errCode;
+}
+
+int sjf_schedule(PCB *processes[], int num_processes) {
+    pcb_insertion_sort(processes, num_processes);
+    return fcfs_schedule(processes, num_processes);
+}
+
+int rr_schedule(PCB *processes[], int num_processes, int steps) {
+    int errCode = 0;
+    PCB *current = ready_queue_head;
+    char amountDone = 0;
+
+    if (current == NULL) return 0;
+
+    while (amountDone < num_processes && errCode != -1) {
+        if (current->program_counter <= current->length) {
+            for (int i = 0; i < steps; i++) {
+                //Might be inefficient if steps is very large, but it should be 2 (at most 1 redundant call)
+                if (executeSingleCommand(current) == -1) break; 
+            }
+            
+            if (current->program_counter <= current->length) amountDone++;
+        }
+        
+        //Simulates Closed Cycle
+        if (current->next == NULL) current = ready_queue_head;
+        else current = current->next;
+    }
+
+    return errCode;
+}
+
+int aging_schedule(PCB *processes[], int num_processes) {
+    int errCode = 0;
+    char done[3] = {'F'}; 
+
+    while (amountDone < num_processes && errCode != -1) {
+        errCode = executeSingleCommand(processes[current]);
+        if (errCode == -1) break;
+        else if (errCode == 2) 
+
+        //Aging
+        for (int i = 0; i < num_processes; i++) {
+            if (processes[i]->job_length_score > 0 && i != current) {
+                (processes[i]->job_length_score)--;
+            }
+        }
+        
+        //Finds Max Head
+        int max = 0;
+        for (int i = 1; i < num_processes; i++) {
+            if (processes[i]->job_length_score > processes[max]->job_length_score) max = i;
+        }
+    }
+
+    return errCode;
+}
+
+void pcb_insertion_sort(PCB *processes[], int num_processes) {
+    for (int i = 0; i < num_processes - 1; i++) {
+        int min = i;
+
+        //FINDS MIN OF REST OF ARRAY
+        for (int j = i; j < num_processes; j++) {
+            if (processes[min]->length > processes[j]->length) min = j;
+        }
+
+        if (i == min) continue;
+
+        PCB *temp = processes[i];
+        processes[i] = processes[min];
+        processes[min] = temp;
+    }
+
+    //PROCESSES SHOULD BE SORTED, NOW SORT SINGLY LINKED LIST
+    for (int i = 0; i < num_processes - 1; i++) {
+        processes[i]->next = processes[i+1];
+    }
+
+    processes[num_processes-1]->next = NULL;
+    ready_queue_head = processes[0];
 }
