@@ -613,57 +613,63 @@ int sjf_schedule(PCB *processes[], int num_processes) {
 int rr_schedule(PCB *processes[], int num_processes, int steps) {
     int errCode = 0;
     PCB *current = ready_queue_head;
-    char amountDone = 0;
-
+    int completed_processes = 0;
+    
     if (current == NULL) return 0;
-
-    while (amountDone < num_processes && errCode != -1) {
-        if (current->program_counter <= current->length) {
-            for (int i = 0; i < steps; i++) {
-                //Might be inefficient if steps is very large, but it should be 2 (at most 1 redundant call)
-                //Maybe improve for rr30? Dunno
-                if (executeSingleCommand(current) == -1) break; 
+    
+    while (completed_processes < num_processes && errCode != -1) {
+        if (current->program_counter < current->length) {
+            for (int i = 0; i < steps && current->program_counter < current->length; i++) {
+                errCode = executeSingleCommand(current);
+                if (errCode == -1) break;
             }
             
-            if (current->program_counter <= current->length) amountDone++;
+            // Check if process has completed
+            if (current->program_counter >= current->length) {
+                completed_processes++;
+            }
         }
         
-        //Simulates Closed Cycle
+        // Simulates Closed Cycle
         if (current->next == NULL) current = ready_queue_head;
         else current = current->next;
     }
-
+    
     return errCode;
 }
 
 int aging_schedule(PCB *processes[], int num_processes) {
     int errCode = 0;
+    int current = 0;
+    int completed_processes = 0;
 
-    //Finds Max Head
-    int max = 0;
-    for (int i = 1; i < num_processes; i++) {
-        if (processes[i]->job_length_score > processes[max]->job_length_score) max = i;
-    }
-    int current = max; //likely redundant, but makes it clearer. Swap out top part for just current maybe?
+    while (completed_processes < num_processes) {
+        //SORTS PROCESSES
+        for (int i = completed_processes; i < num_processes - 1; i++) {
+            int min = i;
 
-    while (num_processes > 0) {
-        errCode = executeSingleCommand(processes[current]);
+            //FINDS MIN OF REST OF ARRAY
+            for (int j = i; j < num_processes; j++) {
+                if (processes[min]->job_length_score > processes[j]->job_length_score) min = j;
+            }
+
+            if (i == min) continue;
+
+            PCB *temp = processes[i];
+            processes[i] = processes[min];
+            processes[min] = temp;
+        }
+
+        errCode = executeSingleCommand(processes[completed_processes]);
         if (errCode == -1) break;
         else if (errCode == 2) {
-            //Send the current to the last spot then "shorten" array by reducing num_processes
-            num_processes--;
-            PCB *temp = processes[current];
-            processes[current] = processes[num_processes];
-            processes[num_processes] = temp;
-            current = -1;   //The aging has to happen when the task dies. Technically 
-                            //it would do nothing to affect the order as it would reduce
-                            //all tasks, but still
+            completed_processes++;
         }
 
         //Aging
-        for (int i = 0; i < num_processes; i++) {
-            if (processes[i]->job_length_score > 0 && i != current) {
-                (processes[i]->job_length_score)--;
+        for (int i = completed_processes + 1; i < num_processes; i++) {
+            if (processes[i]->job_length_score > 0) {
+                processes[i]->job_length_score--;
             }
         }
     }
@@ -677,6 +683,7 @@ void pcb_insertion_sort(PCB *processes[], int num_processes) {
 
         //FINDS MIN OF REST OF ARRAY
         for (int j = i; j < num_processes; j++) {
+            //For 
             if (processes[min]->length > processes[j]->length) min = j;
         }
 
@@ -695,3 +702,4 @@ void pcb_insertion_sort(PCB *processes[], int num_processes) {
     processes[num_processes-1]->next = NULL;
     ready_queue_head = processes[0];
 }
+
