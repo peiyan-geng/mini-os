@@ -621,6 +621,7 @@ int rr_schedule(PCB *processes[], int num_processes, int steps) {
         if (current->program_counter <= current->length) {
             for (int i = 0; i < steps; i++) {
                 //Might be inefficient if steps is very large, but it should be 2 (at most 1 redundant call)
+                //Maybe improve for rr30? Dunno
                 if (executeSingleCommand(current) == -1) break; 
             }
             
@@ -637,24 +638,33 @@ int rr_schedule(PCB *processes[], int num_processes, int steps) {
 
 int aging_schedule(PCB *processes[], int num_processes) {
     int errCode = 0;
-    char done[3] = {'F'}; 
 
-    while (amountDone < num_processes && errCode != -1) {
+    //Finds Max Head
+    int max = 0;
+    for (int i = 1; i < num_processes; i++) {
+        if (processes[i]->job_length_score > processes[max]->job_length_score) max = i;
+    }
+    int current = max; //likely redundant, but makes it clearer. Swap out top part for just current maybe?
+
+    while (num_processes > 0) {
         errCode = executeSingleCommand(processes[current]);
         if (errCode == -1) break;
-        else if (errCode == 2) 
+        else if (errCode == 2) {
+            //Send the current to the last spot then "shorten" array by reducing num_processes
+            num_processes--;
+            PCB *temp = processes[current];
+            processes[current] = processes[num_processes];
+            processes[num_processes] = temp;
+            current = -1;   //The aging has to happen when the task dies. Technically 
+                            //it would do nothing to affect the order as it would reduce
+                            //all tasks, but still
+        }
 
         //Aging
         for (int i = 0; i < num_processes; i++) {
             if (processes[i]->job_length_score > 0 && i != current) {
                 (processes[i]->job_length_score)--;
             }
-        }
-        
-        //Finds Max Head
-        int max = 0;
-        for (int i = 1; i < num_processes; i++) {
-            if (processes[i]->job_length_score > processes[max]->job_length_score) max = i;
         }
     }
 
