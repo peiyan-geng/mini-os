@@ -640,7 +640,6 @@ int rr_schedule(PCB *processes[], int num_processes, int steps) {
 
 int aging_schedule(PCB *processes[], int num_processes) {
     int errCode = 0;
-    int current = 0;
     int completed_processes = 0;
 
     while (completed_processes < num_processes) {
@@ -648,26 +647,26 @@ int aging_schedule(PCB *processes[], int num_processes) {
         for (int i = completed_processes; i < num_processes - 1; i++) {
             int min = i;
 
-            //FINDS MIN OF REST OF ARRAY
-            for (int j = i; j < num_processes; j++) {
+            for (int j = i + 1; j < num_processes; j++) {
                 if (processes[min]->job_length_score > processes[j]->job_length_score) min = j;
             }
 
-            if (i == min) continue;
-
-            PCB *temp = processes[i];
-            processes[i] = processes[min];
-            processes[min] = temp;
+            if (i != min) {
+                PCB *temp = processes[i];
+                processes[i] = processes[min];
+                processes[min] = temp;
+            }
         }
 
-        errCode = executeSingleCommand(processes[completed_processes]);
+        int executed = completed_processes;
+        errCode = executeSingleCommand(processes[executed]);
         if (errCode == -1) break;
-        else if (errCode == 2) {
+        else if (errCode == 2 || processes[executed]->program_counter >= processes[executed]->length) {
             completed_processes++;
         }
 
         //Aging
-        for (int i = completed_processes + 1; i < num_processes; i++) {
+        for (int i = executed + 1; i < num_processes; i++) {
             if (processes[i]->job_length_score > 0) {
                 processes[i]->job_length_score--;
             }
@@ -683,7 +682,6 @@ void pcb_insertion_sort(PCB *processes[], int num_processes) {
 
         //FINDS MIN OF REST OF ARRAY
         for (int j = i; j < num_processes; j++) {
-            //For 
             if (processes[min]->length > processes[j]->length) min = j;
         }
 
