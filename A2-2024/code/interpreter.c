@@ -30,6 +30,11 @@ typedef struct PCB { //using uint since we only need positive numbers for the pr
     struct PCB *next;
 } PCB;
 
+// Instruction count tracker
+typedef struct ProcessStats {
+    uint32_t instructions_executed;
+} ProcessStats;
+
 // Global variables
 static uint32_t next_pid = 1;
 PCB *ready_queue_head = NULL;
@@ -62,7 +67,9 @@ int exec(char *args[], int num_args);
 int fcfs_schedule(PCB *processes[], int num_processes);
 int sjf_schedule(PCB *processes[], int num_processes);
 int rr_schedule(PCB *processes[], int num_processes, int steps);
+int rr_schedule_with_limit(PCB *processes[], int num_processes, int steps_per_iteration, int instruction_limit);
 int aging_schedule(PCB *processes[], int num_processes);
+int exec_background(char *args[], int num_args, char *remaining_input);
 
 void pcb_insertion_sort(PCB *processes[], int num_processes);
 
@@ -224,7 +231,25 @@ int interpreter(char* command_args[], int args_size) {
     }
 
     else if (strcmp(command_args[0], "exec") == 0) {
-        if (args_size < 3 || args_size > 5) {
+        if (args_size < 3) {
+            return badcommandspecific("exec - invalid number of arguments");
+        }
+        
+        // Check if the last argument is #
+        if (strcmp(command_args[args_size - 1], "#") == 0) {
+            
+            // Get remaining input from the shell
+            char remaining_input[MAX_USER_INPUT * MAX_SCRIPT_LINES] = "";
+            char line[MAX_USER_INPUT];
+            
+            while (fgets(line, sizeof(line), stdin) != NULL) {
+                strcat(remaining_input, line);
+            }
+            
+            return exec_background(command_args, args_size - 1, remaining_input);
+        }
+        
+        if (args_size > 5) {
             return badcommandspecific("exec - invalid number of arguments");
         }
         return exec(command_args, args_size);
@@ -518,7 +543,9 @@ int exec(char *args[], int num_args) {
         return badcommandspecific("exec - invalid number of programs (1-3 allowed)");
     }
 
-    if (strcmp(policy, "FCFS") != 0 && strcmp(policy, "SJF") != 0 && strcmp(policy, "RR") != 0 && strcmp(policy, "AGING") != 0) {
+    if (strcmp(policy, "FCFS") != 0 && strcmp(policy, "SJF") != 0 && 
+        strcmp(policy, "RR") != 0 && strcmp(policy, "RR30") != 0 && 
+        strcmp(policy, "AGING") != 0) {
         return badcommandspecific("exec - unsupported scheduling policy");
     }
 
@@ -575,6 +602,7 @@ int exec(char *args[], int num_args) {
     if (strcmp(policy, "FCFS") == 0) result = fcfs_schedule(processes, num_programs);
     else if (strcmp(policy, "SJF") == 0) result = sjf_schedule(processes, num_programs);
     else if (strcmp(policy, "RR") == 0) result = rr_schedule(processes, num_programs, 2);
+    else if (strcmp(policy, "RR30") == 0) result = rr_schedule(processes, num_programs, 30);
     else if (strcmp(policy, "AGING") == 0) result = aging_schedule(processes, num_programs);
 
     PCB *current = ready_queue_head;
@@ -635,6 +663,58 @@ int rr_schedule(PCB *processes[], int num_processes, int steps) {
         else current = current->next;
     }
     
+    return errCode;
+}
+
+int rr_schedule_with_limit(PCB *processes[], int num_processes, int steps_per_iteration, int instruction_limit) {
+    int errCode = 0;
+    PCB *current = ready_queue_head;
+    ProcessStats *stats = calloc(num_processes, sizeof(ProcessStats));
+    if (!stats) return -1;
+    
+    while (current != NULL) {
+        // Find process index
+        int proc_i = 0;
+        for (; proc_i < num_processes; proc_i++) {
+            if (processes[proc_i] == current) break;
+        }
+        
+        // Check if process has reached its instruction limit
+        if (stats[proc_i].instructions_executed >= instruction_limit) {
+            if (current->next == NULL) break;
+            current = current->next;
+            continue;
+        }
+        
+        // Execute up to steps_per_iteration steps, while respecting instruction limit
+        int steps_remaining = instruction_limit - stats[proc_i].instructions_executed;
+        int steps_to_execute = (steps_per_iteration < steps_remaining) ? steps_per_iteration : steps_remaining;
+        
+        for (int i = 0; i < steps_to_execute && current->program_counter < current->length; i++) {
+            errCode = executeSingleCommand(current);
+            if (errCode == -1) {
+                free(stats);
+                return errCode;
+            }
+            stats[proc_i].instructions_executed++;
+        }
+        
+        // Check if all processes have reached instruction limit
+        int all_at_limit = 1;
+        for (int i = 0; i < num_processes; i++) {
+            if (stats[i].instructions_executed < instruction_limit) {
+                all_at_limit = 0;
+                break;
+            }
+        }
+        if (all_at_limit) break;
+        
+        // Move to next process
+        if (current->next == NULL) current = ready_queue_head;
+        else current = current->next;
+    }
+    
+    free(stats);
     return errCode;
 }
 
@@ -701,3 +781,205 @@ void pcb_insertion_sort(PCB *processes[], int num_processes) {
     ready_queue_head = processes[0];
 }
 
+int exec_background(char *args[], int num_args, char *remaining_input) {
+    char *policy = args[num_args - 1];
+    int num_programs = num_args - 2;
+
+    if (num_programs < 1 || num_programs > 3) {
+        return badcommandspecific("exec - invalid number of programs (1-3 allowed)");
+    }
+
+    if (strcmp(policy, "FCFS") != 0 && strcmp(policy, "SJF") != 0 && 
+        strcmp(policy, "RR") != 0 && strcmp(policy, "RR30") != 0 && 
+        strcmp(policy, "AGING") != 0) {
+        return badcommandspecific("exec - unsupported scheduling policy");
+    }
+
+    PCB **background_processes = malloc(num_programs * sizeof(PCB *));
+    if (background_processes == NULL) {
+        return badcommandspecific("exec - failed to allocate memory for processes");
+    }
+
+    for (int i = 1; i <= num_programs; i++) {
+        for (int j = i + 1; j <= num_programs; j++) {
+            if (strcmp(args[i], args[j]) == 0) {
+                free(background_processes);
+                return badcommandspecific("exec - duplicate program names not allowed");
+            }
+        }
+    }
+
+    for (int i = 0; i < MAX_SCRIPTS; i++) {
+        script_lengths[i] = 0;
+    }
+
+    ready_queue_head = NULL;
+    for (int i = 0; i < num_programs; i++) {
+        int start_position = loadScript(args[i + 1], i);
+        if (start_position < 0) {
+            for (int j = 0; j < i; j++) {
+                if (background_processes[j] != NULL) {
+                    cleanupProcess(background_processes[j]);
+                }
+            }
+            free(background_processes);
+            return badcommandFileDoesNotExist();
+        }
+
+        background_processes[i] = createPcb(start_position, i);
+        if (background_processes[i] == NULL) {
+            for (int j = 0; j < i; j++) {
+                if (background_processes[j] != NULL) {
+                    cleanupProcess(background_processes[j]);
+                }
+            }
+            free(background_processes);
+            return badcommandspecific("exec - failed to create PCB");
+        }
+
+        addToReadyQueue(background_processes[i]);
+    }
+
+    char *input_copy = strdup(remaining_input);
+    char *current_pos = input_copy;
+    char line[MAX_USER_INPUT];
+    int line_pos = 0;
+    int errCode = 0;
+    
+    while (*current_pos != '\0') {
+        line_pos = 0;
+        while (*current_pos != '\0' && *current_pos != '\n') {
+            line[line_pos++] = *current_pos++;
+        }
+
+        if (*current_pos == '\n') {
+            current_pos++;
+        }
+
+        line[line_pos] = '\0';
+
+        char *trimmed = line;
+        while (*trimmed == ' ' || *trimmed == '\t') trimmed++;
+        if (strlen(trimmed) == 0) {
+            continue;
+        }
+
+        char command_copy[MAX_USER_INPUT];
+        strcpy(command_copy, trimmed);
+
+        char *command_args[MAX_ARGS_SIZE];
+        int token_count = 0;
+        char *saveptr;
+        char *token = strtok_r(command_copy, " \t", &saveptr);
+        
+        while (token != NULL && token_count < MAX_ARGS_SIZE) {
+            command_args[token_count] = strdup(token);
+            token_count++;
+            token = strtok_r(NULL, " \t", &saveptr);
+        }
+
+        if (token_count > 0 && strcmp(command_args[0], "exec") == 0) {
+            // Execute background processes based on original policy
+            if (strcmp(policy, "FCFS") == 0) {
+                errCode = fcfs_schedule(background_processes, num_programs);
+            } 
+            
+            else if (strcmp(policy, "SJF") == 0) {
+                errCode = sjf_schedule(background_processes, num_programs);
+            } 
+            
+            else if (strcmp(policy, "RR") == 0) {
+                errCode = rr_schedule(background_processes, num_programs, 2);
+            } 
+            
+            else if (strcmp(policy, "RR30") == 0) {
+                errCode = rr_schedule_with_limit(background_processes, num_programs, 30, 30);
+            } 
+            
+            else if (strcmp(policy, "AGING") == 0) {
+                errCode = aging_schedule(background_processes, num_programs);
+            }
+
+            if (errCode == -1) {
+                for (int i = 0; i < num_programs; i++) {
+                    if (background_processes[i] != NULL) {
+                        cleanupProcess(background_processes[i]);
+                    }
+                }
+                for (int i = 0; i < token_count; i++) {
+                    free(command_args[i]);
+                }
+                free(background_processes);
+                free(input_copy);
+                return errCode;
+            }
+
+            for (int i = 0; i < num_programs; i++) {
+                if (background_processes[i] != NULL) {
+                    cleanupProcess(background_processes[i]);
+                }
+            }
+            free(background_processes);
+
+            errCode = exec(command_args, token_count);
+            
+            for (int i = 0; i < token_count; i++) {
+                free(command_args[i]);
+            }
+            free(input_copy);
+            return errCode;
+        }
+
+        errCode = parseInput(trimmed);
+        if (errCode == -1) {
+            for (int i = 0; i < num_programs; i++) {
+                if (background_processes[i] != NULL) {
+                    cleanupProcess(background_processes[i]);
+                }
+            }
+            for (int i = 0; i < token_count; i++) {
+                free(command_args[i]);
+            }
+            free(background_processes);
+            free(input_copy);
+            return errCode;
+        }
+
+        for (int i = 0; i < token_count; i++) {
+            free(command_args[i]);
+        }
+    }
+
+    // Execute remaining background processes with original policy
+    if (strcmp(policy, "FCFS") == 0) {
+        errCode = fcfs_schedule(background_processes, num_programs);
+    } 
+    
+    else if (strcmp(policy, "SJF") == 0) {
+        errCode = sjf_schedule(background_processes, num_programs);
+    } 
+    
+    else if (strcmp(policy, "RR") == 0) {
+        errCode = rr_schedule(background_processes, num_programs, 2);
+    } 
+    
+    else if (strcmp(policy, "RR30") == 0) {
+        errCode = rr_schedule_with_limit(background_processes, num_programs, 30, 30);
+    } 
+    
+    else if (strcmp(policy, "AGING") == 0) {
+        errCode = aging_schedule(background_processes, num_programs);
+    }
+
+    for (int i = 0; i < num_programs; i++) {
+        if (background_processes[i] != NULL) {
+            cleanupProcess(background_processes[i]);
+        }
+    }
+
+    // Free all processes and shell input
+    free(background_processes);
+    free(input_copy);
+
+    return errCode;
+}
