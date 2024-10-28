@@ -395,8 +395,7 @@ int my_cd(char *dirName) {
 /* PCB constructor, malloc'd (Must be freed)
 *  INPUT:
 *   uint32_t start_position: position in the global memory where the PCB will store its commands
-*   int partition: ???
-*  OUTPUT:
+*   int partition: memory partition assigned to the PCB (there can be up to 3 partitions)
 *   Pointer to the newly created PCB
 */
 PCB* createPcb(uint32_t start_position, int partition) {
@@ -461,7 +460,7 @@ void removeFromReadyQueue(PCB *pcb) {
 /* Loads a script into the global memory
 *  INPUT:
 *   char *script: name of the file
-*   int partition: ???
+*   int partition: memory partition assigned to the script's PCB (there can be up to 3 partitions)
 *  OUTPUT:
 *   If the file failed to open: -1
 *   Else: starting position of the commands in the global memory
@@ -747,6 +746,20 @@ int rr_schedule(PCB *processes[], int num_processes, int steps) {
     return errCode;
 }
 
+/* INVOKED BY EXEC: Executes programs in the process queue
+*  using the Round Robin 30 policy: executes the programs
+*  each for a given number of commands in order until intruction
+*  limit is reached.
+*  INPUT:
+*   PCB* processes[]: NOT USED
+*   int num_processes: NOT USED
+*   int steps_per_iteration: amount of commands executed before 
+*   moving on to next PCB
+*   int instruction_limit: maximum amount of commands per PCB
+*  OUTPUT:
+*   If execution failed: -1
+*   else error code of final command executed
+*/
 int rr_schedule_with_limit(PCB *processes[], int num_processes, int steps_per_iteration, int instruction_limit) {
     int errCode = 0;
     PCB *current = ready_queue_head;
