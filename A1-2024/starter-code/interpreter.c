@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <pthread.h>
 #include "shellmemory.h"
 #include "shell.h"
 
@@ -38,6 +39,9 @@ typedef struct ProcessStats {
 //Global variables
 static uint32_t next_pid = 1;
 PCB *ready_queue_head = NULL;
+char MT_FLAG = 0; //1 if multithreaded
+char MT_END_FLAG = 0; //Used for exit when multithreading
+pthread_mutex_t QUEUE_MUTEX = PTHREAD_MUTEX_INITIALIZER;
 
 //Function prototypes
 int badcommand();
@@ -70,6 +74,10 @@ int rr_schedule(PCB *processes[], int num_processes, int steps);
 int rr_schedule_with_limit(PCB *processes[], int num_processes, int steps_per_iteration, int instruction_limit);
 int aging_schedule(PCB *processes[], int num_processes);
 int exec_background(char *args[], int num_args, char *remaining_input);
+void multithread_rr2();
+void multithread_rr30();
+void* rr2_worker_thread();
+void* rr30_worker_thread();
 
 void pcb_insertion_sort(PCB *processes[], int num_processes);
 
@@ -231,6 +239,12 @@ int interpreter(char* command_args[], int args_size) {
             return badcommandspecific("exec - invalid number of arguments");
         }
         
+        //Check if is multithreaded
+        if (strcmp(command_args[args_size - 1], "MT") == 0) {
+            MT_FLAG = 1;
+            args_size--;
+        }
+
         //Check if the last argument is #
         if (strcmp(command_args[args_size - 1], "#") == 0) {
             
@@ -272,7 +286,11 @@ run SCRIPT.TXT		Executes the file SCRIPT.TXT\n";
 
 int quit() {
     printf("Bye!");
-    exit(0);
+    if (!MT_FLAG) {
+        exit(0);
+    } else {
+        MT_END_FLAG = 1;
+    }
 }
 
 int set(char *var, char *value) {
@@ -441,6 +459,7 @@ void removeFromReadyQueue(PCB *pcb) {
     }
 }
 
+//Loads script into global memory and returns the starting position
 int loadScript(char *script, int partition) {
     FILE *p = fopen(script, "rt");
     if (p == NULL) {
@@ -599,22 +618,30 @@ int exec(char *args[], int num_args) {
 
     //Arguably bad because it forces us to check the result twice, but might be necessary to throw error early
     //Could avoid this problem by using a switch case, but that would require storing the comparison as a char/int up top
-    int result;
+    int result = 0;
     if (strcmp(policy, "FCFS") == 0) result = fcfs_schedule(processes, num_programs);
     else if (strcmp(policy, "SJF") == 0) result = sjf_schedule(processes, num_programs);
-    else if (strcmp(policy, "RR") == 0) result = rr_schedule(processes, num_programs, 2);
-    else if (strcmp(policy, "RR30") == 0) result = rr_schedule(processes, num_programs, 30);
-    else if (strcmp(policy, "AGING") == 0) result = aging_schedule(processes, num_programs);
+    else if (strcmp(policy, "RR") == 0) {
+        if (MT_FLAG) multithread_rr2();
+        else result = rr_schedule(processes, num_programs, 2);
 
-    PCB *current = ready_queue_head;
-    while (current != NULL) {
+    } else if (strcmp(policy, "RR30") == 0) {
+        if (MT_FLAG) multithread_rr30();
+        else result = rr_schedule(processes, num_programs, 30);
+
+    } else if (strcmp(policy, "AGING") == 0) result = aging_schedule(processes, num_programs);
+
+    if (!MT_FLAG) { 
+        PCB *current = ready_queue_head;
+        while (current != NULL) {
         PCB *next = current->next;
         cleanupProcess(current);
         current = next;
-    }
+        }
 
-    free(processes);
-    ready_queue_head = NULL;
+        free(processes);
+        ready_queue_head = NULL;
+    }
 
     return result;
 }
@@ -647,6 +674,7 @@ int rr_schedule(PCB *processes[], int num_processes, int steps) {
     if (current == NULL) return 0;
     
     while (completed_processes < num_processes && errCode != -1) {
+        //Makes sure we're executing an incomplete process
         if (current->program_counter < current->length) {
             for (int i = 0; i < steps && current->program_counter < current->length; i++) {
                 errCode = executeSingleCommand(current);
@@ -724,7 +752,7 @@ int aging_schedule(PCB *processes[], int num_processes) {
     int completed_processes = 0;
 
     while (completed_processes < num_processes) {
-        //SORTS PROCESSES
+        //SORTS PROCESSES (INSERTION SORT) between completed processes and end
         for (int i = completed_processes; i < num_processes - 1; i++) {
             int min = i;
 
@@ -732,6 +760,7 @@ int aging_schedule(PCB *processes[], int num_processes) {
                 if (processes[min]->job_length_score > processes[j]->job_length_score) min = j;
             }
 
+            //Don't swap with yourself
             if (i != min) {
                 PCB *temp = processes[i];
                 processes[i] = processes[min];
@@ -998,4 +1027,96 @@ int exec_background(char *args[], int num_args, char *remaining_input) {
     return errCode;
 }
 
+void multithread_rr2() {
+    pthread_t threads[2];
+                
+    pthread_create(&threads[0], NULL, rr2_worker_thread, NULL);
+    pthread_create(&threads[1], NULL, rr2_worker_thread, NULL);
+    pthread_join(threads[0], NULL);
+    pthread_join(threads[1], NULL);
     
+    if (MT_END_FLAG) exit(0);
+}
+
+void multithread_rr30() {
+    pthread_t threads[2];
+                
+    pthread_create(&threads[0], NULL, rr30_worker_thread, NULL);
+    pthread_create(&threads[1], NULL, rr30_worker_thread, NULL);
+    pthread_join(threads[0], NULL);
+    pthread_join(threads[1], NULL);
+    
+    if (MT_END_FLAG) exit(0);
+}
+
+void* rr2_worker_thread() {
+    int errCode = 0;
+
+    while (1)
+    {
+        pthread_mutex_lock(&QUEUE_MUTEX);
+        struct PCB *current = NULL;
+        if (ready_queue_head != NULL) {
+            current = ready_queue_head;
+            removeFromReadyQueue(ready_queue_head);
+            
+        } else {
+            pthread_mutex_unlock(&QUEUE_MUTEX);
+            break;
+        }
+        pthread_mutex_unlock(&QUEUE_MUTEX);
+        for (int i = 0; i < 2; i++) {
+            if (current->length > current->program_counter && errCode != -1) {
+                errCode = executeSingleCommand(current);
+                if (errCode == -1) {
+                    cleanupProcess(current);
+                    break;
+                }
+                
+            } else {
+                cleanupProcess(current);
+                break;
+            }
+        }
+        pthread_mutex_lock(&QUEUE_MUTEX);
+        if (current->length > current->program_counter) addToReadyQueue(current);
+
+        pthread_mutex_unlock(&QUEUE_MUTEX);
+    }
+}
+
+void* rr30_worker_thread() {
+    int errCode = 0;
+
+    while (1)
+    {
+        pthread_mutex_lock(&QUEUE_MUTEX);
+        struct PCB *current = NULL;
+        if (ready_queue_head != NULL) {
+            current = ready_queue_head;
+            removeFromReadyQueue(ready_queue_head);
+            
+        } else {
+            pthread_mutex_unlock(&QUEUE_MUTEX);
+            break;
+        }
+        pthread_mutex_unlock(&QUEUE_MUTEX);
+        for (int i = 0; i < 30; i++) {
+            if (current->length > current->program_counter && errCode != -1) {
+                errCode = executeSingleCommand(current);
+                if (errCode == -1) {
+                    cleanupProcess(current);
+                    break;
+                }
+                
+            } else {
+                cleanupProcess(current);
+                break;
+            }
+        }
+        pthread_mutex_lock(&QUEUE_MUTEX);
+        if (current->length > current->program_counter) addToReadyQueue(current);
+
+        pthread_mutex_unlock(&QUEUE_MUTEX);
+    }
+}
