@@ -391,6 +391,14 @@ int my_cd(char *dirName) {
 }
 
 //Process management functions
+
+/* PCB constructor, malloc'd (Must be freed)
+*  INPUT:
+*   uint32_t start_position: position in the global memory where the PCB will store its commands
+*   int partition: ???
+*  OUTPUT:
+*   Pointer to the newly created PCB
+*/
 PCB* createPcb(uint32_t start_position, int partition) {
     PCB* new_pcb = (PCB*)malloc(sizeof(PCB));
     if (new_pcb == NULL) {
@@ -406,7 +414,10 @@ PCB* createPcb(uint32_t start_position, int partition) {
     return new_pcb;
 }
 
-//Adds PCB to the tail of the Process Queue
+/* Adds a PCB to the tail of the process queue
+*  INPUT:
+*   PCB *pcb: pcb to be added
+*/
 void addToReadyQueue(PCB *pcb) {
     if (pcb == NULL) return;
     
@@ -422,7 +433,13 @@ void addToReadyQueue(PCB *pcb) {
     pcb->next = NULL;
 }
 
-//Removes the specified PCB from the Process Queue
+/* Removes the specified PCB from the process queue, preserving proper links
+*  If specified PCB is not in the process queue, does nothing
+*  INPUT:
+*   PCB *pcb: pcb to be removed
+*  OUTPUT:
+*   None, modifies process queue
+*/
 void removeFromReadyQueue(PCB *pcb) {
     if (pcb == NULL || ready_queue_head == NULL) return;
 
@@ -441,6 +458,14 @@ void removeFromReadyQueue(PCB *pcb) {
     }
 }
 
+/* Loads a script into the global memory
+*  INPUT:
+*   char *script: name of the file
+*   int partition: ???
+*  OUTPUT:
+*   If the file failed to open: -1
+*   Else: starting position of the commands in the global memory
+*/
 int loadScript(char *script, int partition) {
     FILE *p = fopen(script, "rt");
     if (p == NULL) {
@@ -470,7 +495,13 @@ int loadScript(char *script, int partition) {
     return start_position;
 }
 
-//Runs the entire pcb from start to end
+/* Executes the argument PCB until finished
+*  INPUT:
+*   PCB *pcb: pcb to be executed
+*  OUTPUT:
+*   If execution failed: -1
+*   else: error code of the final command
+*/
 int executeProcess(PCB *pcb) {
     int errCode = 0;
     char varName[20];
@@ -497,7 +528,13 @@ int executeProcess(PCB *pcb) {
     return errCode;
 }
 
-//Runs the next command from the argument PCB
+/* Executes a single command from the PCB
+*  INPUT:
+*   PCB *pcb: pcb to be executed
+*  OUTPUT:
+*   If execution failed: -1
+*   else: error code of the executed command
+*/
 int executeSingleCommand(PCB *pcb) {
     int errCode = 0;
     char varName[20];
@@ -520,7 +557,12 @@ int executeSingleCommand(PCB *pcb) {
     return errCode;
 }
 
-//Clears the global memory occupied by a pcb before freeing it
+/* Clears the global memory occupied by a pcb before freeing it
+*  INPUT:
+*   PCB *pcb: pcb to be cleaned up
+*  OUTPUT:
+*   None
+*/
 void cleanupProcess(PCB *pcb) {
     if (pcb == NULL) {
         return;
@@ -536,6 +578,13 @@ void cleanupProcess(PCB *pcb) {
     free(pcb);
 }
 
+/* EXEC COMMAND, processes an exec command and invokes the appropriate processes
+*  INPUT:
+*   char* args[]: Exec Command -> exec file1 [file2 file3] POLICY [#] [MT]
+*   int num_args: number of arguments
+*  OUTPUT:
+*   error code of the executed policy
+*/
 int exec(char *args[], int num_args) {
     char *policy = args[num_args - 1];
     int num_programs = num_args - 2;
@@ -619,6 +668,16 @@ int exec(char *args[], int num_args) {
     return result;
 }
 
+/* INVOKED BY EXEC: Executes programs in the process queue
+*  using the first come first serve policy: executes the programs
+*  in full in order 
+*  INPUT:
+*   PCB* processes[]: NOT USED
+*   int num_processes: NOT USED
+*  OUTPUT:
+*   If execution failed: -1
+*   else error code of final command executed
+*/
 int fcfs_schedule(PCB *processes[], int num_processes) {
     int errCode = 0;
     PCB *current = ready_queue_head;
@@ -632,6 +691,16 @@ int fcfs_schedule(PCB *processes[], int num_processes) {
     return errCode;
 }
 
+/* INVOKED BY EXEC: Executes programs in the process queue
+*  using the shortest job first policy: executes the programs
+*  in full in order of their length from shortest to longest
+*  INPUT:
+*   PCB* processes[]: NOT USED
+*   int num_processes: NOT USED
+*  OUTPUT:
+*   If execution failed: -1
+*   else error code of final command executed
+*/
 int sjf_schedule(PCB *processes[], int num_processes) {
     //Sort processes by length in the queue
     pcb_insertion_sort(processes, num_processes);  
@@ -639,6 +708,17 @@ int sjf_schedule(PCB *processes[], int num_processes) {
     return fcfs_schedule(processes, num_processes);
 }
 
+/* INVOKED BY EXEC: Executes programs in the process queue
+*  using the Round Robin policy: executes the programs
+*  each for a given number of commands in order until finished
+*  INPUT:
+*   PCB* processes[]: NOT USED
+*   int num_processes: NOT USED
+*   int steps: amount of commands executed before moving on to next PCB
+*  OUTPUT:
+*   If execution failed: -1
+*   else error code of final command executed
+*/
 int rr_schedule(PCB *processes[], int num_processes, int steps) {
     int errCode = 0;
     PCB *current = ready_queue_head;
@@ -719,6 +799,16 @@ int rr_schedule_with_limit(PCB *processes[], int num_processes, int steps_per_it
     return errCode;
 }
 
+/* INVOKED BY EXEC: Executes programs in the process queue
+*  using the first come first serve policy: executes the programs
+*  in full in order 
+*  INPUT:
+*   PCB* processes[]: NOT USED
+*   int num_processes: NOT USED
+*  OUTPUT:
+*   If execution failed: -1
+*   else error code of final command executed
+*/
 int aging_schedule(PCB *processes[], int num_processes) {
     int errCode = 0;
     int completed_processes = 0;
@@ -758,8 +848,15 @@ int aging_schedule(PCB *processes[], int num_processes) {
     return errCode;
 }
 
+/* Sorts the PCBs in ascending order of their length using insertion sort
+*  INPUT:
+*   PCB* processes[]: Array of PCBs
+*   int num_processes: length of processes[]
+*  OUTPUT:
+*   None, modifies the array and the process queue to both be sorted
+*/
 void pcb_insertion_sort(PCB *processes[], int num_processes) {
-    //Sort array by length (InsertionSort)
+    // Sort array by length (InsertionSort)
     for (int i = 0; i < num_processes - 1; i++) {
         int min = i;
         for (int j = i; j < num_processes; j++) {
@@ -782,6 +879,16 @@ void pcb_insertion_sort(PCB *processes[], int num_processes) {
     processes[num_processes-1]->next = NULL;
     ready_queue_head = processes[0];
 }
+
+/* Exec in background mode (Does input validation and file loading)
+*  INPUT:
+*   char *args[]: command line exec command
+*   int num_args: length of the exec command
+*   char *remaining_input: the rest of the program after the exec in background mode
+*  OUTPUT:
+*   If execution failed: -1
+*   Else: error code of the final executed command
+*/
 
 int exec_background(char *args[], int num_args, char *remaining_input) {
     char *policy = args[num_args - 1];
