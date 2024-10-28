@@ -979,4 +979,23 @@ int exec_background(char *args[], int num_args, char *remaining_input) {
     } 
     else if (strcmp(policy, "RR30") == 0) {
         errCode = rr_schedule_with_limit(background_processes, num_programs, 30, 30);
+    } 
+    
+    else if (strcmp(policy, "AGING") == 0) {
+        errCode = aging_schedule(background_processes, num_programs);
+    }
+
+    for (int i = 0; i < num_programs; i++) {
+        if (background_processes[i] != NULL) {
+            cleanupProcess(background_processes[i]);
+        }
+    }
+
+    // Free all processes and shell input
+    free(background_processes);
+    free(input_copy);
+
+    return errCode;
+}
+
     
