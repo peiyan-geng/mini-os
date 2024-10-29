@@ -652,9 +652,6 @@ int exec(char *args[], int num_args) {
         addToReadyQueue(processes[i]);
     }
 
-
-    //Arguably bad because it forces us to check the result twice, but might be necessary to throw error early
-    //Could avoid this problem by using a switch case, but that would require storing the comparison as a char/int up top
     int result;
     if (strcmp(policy, "FCFS") == 0) result = fcfs_schedule(processes, num_programs);
 

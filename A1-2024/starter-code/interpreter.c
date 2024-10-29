@@ -310,10 +310,10 @@ int _run(char *script) {
     while (1) {
         errCode = parseInput(line);	//which calls interpreter()
         memset(line, 0, sizeof(line));
-
         if (feof(p)) {
             break;
         }
+
         fgets(line, MAX_USER_INPUT-1, p);
     }
 
@@ -327,7 +327,6 @@ int run(char *script) {
     args[0] = "exec";
     args[1] = script;
     args[2] = "FCFS"; //Doesn't really matter
-
     return exec(args, 3);
 }
 
@@ -348,7 +347,6 @@ int my_ls() {
     }
 
     free(fileList);
-
     return 0;
 }
 
@@ -363,10 +361,12 @@ int my_mkdir(char *dirNameVar) {
         mkdir(mem_dirName, 0755);
         return 0;
     }
+
     //dirNameVar is a string
     if (!isAlphaNumeric(dirNameVar)) {
         return badcommandspecific("my_mkdir");
     }
+
     mkdir(dirNameVar, 0755);
     return 0;
 }
@@ -375,10 +375,12 @@ int my_touch(char *fileName) {
     if (!isAlphaNumeric(fileName)) {
         return badcommandspecific("my_touch");
     }
+
     FILE *newFile = fopen(fileName, "w");
     if (newFile == NULL) {
         return badcommandspecific("my_touch");
     }
+
     return 0;
 }
 
@@ -386,7 +388,9 @@ int my_cd(char *dirName) {
     if (!isAlphaNumeric(dirName)) {
         return badcommandspecific("my_cd");
     }
+
     if (chdir(dirName) != 0) return badcommandspecific("my_cd");
+
     return 0;
 }
 
@@ -403,6 +407,7 @@ PCB* createPcb(uint32_t start_position, int partition) {
     if (new_pcb == NULL) {
         return NULL;
     }
+
     new_pcb->pid = next_pid++;
     new_pcb->start_position = start_position;
     new_pcb->length = script_lengths[partition];
@@ -422,13 +427,16 @@ void addToReadyQueue(PCB *pcb) {
     
     if (ready_queue_head == NULL) {
         ready_queue_head = pcb;
-    } else {
+    } 
+    
+    else {
         PCB *current = ready_queue_head;
         while (current->next != NULL) {
             current = current->next;
         }
         current->next = pcb;
     }
+
     pcb->next = NULL;
 }
 
@@ -644,14 +652,15 @@ int exec(char *args[], int num_args) {
         addToReadyQueue(processes[i]);
     }
 
-
-    //Arguably bad because it forces us to check the result twice, but might be necessary to throw error early
-    //Could avoid this problem by using a switch case, but that would require storing the comparison as a char/int up top
     int result;
     if (strcmp(policy, "FCFS") == 0) result = fcfs_schedule(processes, num_programs);
+
     else if (strcmp(policy, "SJF") == 0) result = sjf_schedule(processes, num_programs);
+
     else if (strcmp(policy, "RR") == 0) result = rr_schedule(processes, num_programs, 2);
+
     else if (strcmp(policy, "RR30") == 0) result = rr_schedule(processes, num_programs, 30);
+
     else if (strcmp(policy, "AGING") == 0) result = aging_schedule(processes, num_programs);
 
     PCB *current = ready_queue_head;
@@ -1017,15 +1026,19 @@ int exec_background(char *args[], int num_args, char *remaining_input) {
             if (strcmp(policy, "FCFS") == 0) {
                 errCode = fcfs_schedule(background_processes, num_programs);
             } 
+
             else if (strcmp(policy, "SJF") == 0) {
                 errCode = sjf_schedule(background_processes, num_programs);
             } 
+
             else if (strcmp(policy, "RR") == 0) {
                 errCode = rr_schedule(background_processes, num_programs, 2);
             } 
+
             else if (strcmp(policy, "RR30") == 0) {
                 errCode = rr_schedule_with_limit(background_processes, num_programs, 30, 30);
             } 
+
             else if (strcmp(policy, "AGING") == 0) {
                 errCode = aging_schedule(background_processes, num_programs);
             }
@@ -1091,12 +1104,15 @@ int exec_background(char *args[], int num_args, char *remaining_input) {
     if (strcmp(policy, "FCFS") == 0) {
         errCode = fcfs_schedule(background_processes, num_programs);
     } 
+
     else if (strcmp(policy, "SJF") == 0) {
         errCode = sjf_schedule(background_processes, num_programs);
     } 
+
     else if (strcmp(policy, "RR") == 0) {
         errCode = rr_schedule(background_processes, num_programs, 2);
     } 
+
     else if (strcmp(policy, "RR30") == 0) {
         errCode = rr_schedule_with_limit(background_processes, num_programs, 30, 30);
     } 
