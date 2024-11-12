@@ -9,6 +9,7 @@ struct memory_struct {
 };
 
 struct memory_struct shellmemory[MEM_SIZE];
+struct memory_struct framememory[FRAME_STORE_SIZE];
 
 // Helper functions
 int match(char *model, char *var) {
@@ -26,6 +27,11 @@ int match(char *model, char *var) {
 void mem_init(){
     int i;
     for (i = 0; i < MEM_SIZE; i++){		
+        shellmemory[i].var   = "none";
+        shellmemory[i].value = "none";
+    }
+
+    for (i = 0; i < FRAME_STORE_SIZE; i++){		
         shellmemory[i].var   = "none";
         shellmemory[i].value = "none";
     }

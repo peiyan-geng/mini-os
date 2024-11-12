@@ -272,6 +272,7 @@ run SCRIPT.TXT		Executes the file SCRIPT.TXT\n";
 
 int quit() {
     printf("Bye!");
+    delete_directory(BACKING_STORE_DIR);
     exit(0);
 }
 
@@ -417,6 +418,28 @@ PCB* createPcb(uint32_t start_position, int partition) {
     new_pcb->next = NULL;
     return new_pcb;
 }
+
+/* PCB constructor, malloc'd (Must be freed)
+*   Makes a shallow copy of the PCB, with program counter at 0
+*  INPUT:
+*   PCB* to_copy: the PCB to be copied
+*   Pointer to the newly created PCB
+*/
+PCB* copyPCB(PCB* to_copy) {
+    PCB* new_pcb = (PCB*)malloc(sizeof(PCB));
+    if (new_pcb == NULL) {
+        return NULL;
+    }
+
+    new_pcb->pid = next_pid++;
+    new_pcb->start_position = to_copy->start_position;
+    new_pcb->length = to_copy->length;
+    new_pcb->program_counter = 0;
+    new_pcb->partition = to_copy->partition;
+    new_pcb->job_length_score = new_pcb->length;
+    new_pcb->next = NULL;
+    return new_pcb;
+} 
 
 /* Adds a PCB to the tail of the process queue
 *  INPUT:
@@ -611,15 +634,6 @@ int exec(char *args[], int num_args) {
         return badcommandspecific("exec - failed to allocate memory for processes");
     }
 
-    for (int i = 1; i <= num_programs; i++) {
-        for (int j = i + 1; j <= num_programs; j++) {
-            if (strcmp(args[i], args[j]) == 0) {
-                free(processes);
-                return badcommandspecific("exec - duplicate program names not allowed");
-            }
-        }
-    }
-
     for (int i = 0; i < MAX_SCRIPTS; i++) {
         script_lengths[i] = 0;
     }
@@ -627,27 +641,45 @@ int exec(char *args[], int num_args) {
     ready_queue_head = NULL;
 
     for (int i = 0; i < num_programs; i++) {
-        int start_position = loadScript(args[i + 1], i);
-        if (start_position < 0) {
-            for (int j = 0; j < i; j++) {
-                if (processes[j] != NULL) {
-                    cleanupProcess(processes[j]);
-                }
+        //Checks for duplicate program names
+        int match_with = -1;    
+        for (int j = 0; j < i; j++)  {
+            if (strcmp(args[i], args[j]) == 0) {    
+                match_with = j;
+                break;
             }
-            free(processes);
-            return badcommandFileDoesNotExist();
         }
 
-        processes[i] = createPcb(start_position, i);
-        if (processes[i] == NULL) {
-            for (int j = 0; j < i; j++) {
-                if (processes[j] != NULL) {
-                    cleanupProcess(processes[j]);
+        //If -1, it's the first occurence of the program
+        if (match_with == -1) {
+            int start_position = loadScript(args[i + 1], i);
+            if (start_position < 0) {
+                for (int j = 0; j < i; j++) {
+                    if (processes[j] != NULL) {
+                        cleanupProcess(processes[j]);
+                    }
                 }
+                free(processes);
+                return badcommandFileDoesNotExist();
             }
-            free(processes);
-            return badcommandspecific("exec - failed to create PCB");
+
+            processes[i] = createPcb(start_position, i);
+
+        //If not, then grab the PCB at the index in processes and copy its base and bounds
+        } else {
+            processes[i] = copyPCB(processes[match_with]);
         }
+
+        //Makes sure the PCB has been made before adding it to the ready queue
+        if (processes[i] == NULL) {
+                for (int j = 0; j < i; j++) {
+                    if (processes[j] != NULL) {
+                        cleanupProcess(processes[j]);
+                    }
+                }
+                free(processes);
+                return badcommandspecific("exec - failed to create PCB");
+            }
 
         addToReadyQueue(processes[i]);
     }
