@@ -58,6 +58,7 @@ PCB* createPcb(uint32_t start_position, int partition);
 void addToReadyQueue(PCB *pcb);
 void removeFromReadyQueue(PCB *pcb);
 int loadScript(char *script, int partition);
+int createCopy(char* script);
 int executeProcess(PCB *pcb);
 int executeSingleCommand(PCB *pcb);
 void cleanupProcess(PCB *pcb);
@@ -425,7 +426,7 @@ PCB* createPcb(uint32_t start_position, int partition) {
 *   PCB* to_copy: the PCB to be copied
 *   Pointer to the newly created PCB
 */
-PCB* copyPCB(PCB* to_copy) {
+PCB* copyPCB(PCB* to_copy, int partition) {
     PCB* new_pcb = (PCB*)malloc(sizeof(PCB));
     if (new_pcb == NULL) {
         return NULL;
@@ -435,7 +436,7 @@ PCB* copyPCB(PCB* to_copy) {
     new_pcb->start_position = to_copy->start_position;
     new_pcb->length = to_copy->length;
     new_pcb->program_counter = 0;
-    new_pcb->partition = to_copy->partition;
+    new_pcb->partition = partition;
     new_pcb->job_length_score = new_pcb->length;
     new_pcb->next = NULL;
     return new_pcb;
@@ -497,7 +498,14 @@ void removeFromReadyQueue(PCB *pcb) {
 *   Else: starting position of the commands in the global memory
 */
 int loadScript(char *script, int partition) {
-    FILE *p = fopen(script, "rt");
+    //Creates copy in Backing Store
+    if (createCopy(script) == -1) return -1;
+
+    //Modifies path
+    char copyPath[100];
+    snprintf(copyPath, 100, "%s/%s", BACKING_STORE_DIR, script);
+
+    FILE *p = fopen(copyPath, "rt");
     if (p == NULL) {
         return -1;
     }
@@ -523,6 +531,39 @@ int loadScript(char *script, int partition) {
 
     fclose(p);
     return start_position;
+}
+
+int createCopy(char* script) {
+    FILE *p = fopen(script, "rt");
+    if (p == NULL) {
+        return -1;
+    }
+
+    //Create the full path for the copy
+    char copyPath[100];
+    snprintf(copyPath, 100, "%s/%s", BACKING_STORE_DIR, script);
+
+    FILE *copy = fopen(copyPath, "w");
+    if (copy == NULL) {
+        fclose(p);
+        return -1;
+    }
+
+    //Copy p into copy (line by line)
+    char buffer[1000];
+    while (fgets(buffer, sizeof(buffer), p) != NULL) {
+        if (fputs(buffer, copy) == EOF) {
+            fclose(p);
+            fclose(copy);
+            remove(copyPath);
+            return -1;
+        }
+    }
+
+    fclose(p);
+    fclose(copy);
+
+    return 0;
 }
 
 /* Executes the argument PCB until finished
@@ -667,7 +708,7 @@ int exec(char *args[], int num_args) {
 
         //If not, then grab the PCB at the index in processes and copy its base and bounds
         } else {
-            processes[i] = copyPCB(processes[match_with]);
+            processes[i] = copyPCB(processes[match_with], i);
         }
 
         //Makes sure the PCB has been made before adding it to the ready queue
