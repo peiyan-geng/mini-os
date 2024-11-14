@@ -44,6 +44,10 @@ struct PCB {
     // and manage it separately.
     // If this PCB is the tail of the queue, next is NULL.
     struct PCB *next;
+
+    // Page table at the end, the length of which must be determined by 
+    // the PCB constructor
+    size_t *page_table;
 };
 
 // Returns non-zero iff there are more instructions to execute.

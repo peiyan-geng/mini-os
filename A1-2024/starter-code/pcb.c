@@ -5,6 +5,8 @@
 #include "shellmemory.h"
 #include "pcb.h"
 
+int createCopy(const char* script);
+
 int pcb_has_next_instruction(struct PCB *pcb) {
     // have next if pc < line_count.
     // Sanity check: count = 0  ==> never have next. Good!
@@ -12,7 +14,7 @@ int pcb_has_next_instruction(struct PCB *pcb) {
 }
 
 size_t pcb_next_instruction(struct PCB *pcb) {
-    size_t i = pcb->line_base + pcb->pc;
+    size_t i = pcb->page_table[pcb->pc/3] + (pcb->pc % 3);
     pcb->pc++;
     return i;
 }
@@ -24,6 +26,17 @@ struct PCB *create_process(const char *filename) {
 
     // We don't want to allocate a PCB until we know we actually need one,
     // so let's first make sure we can open the file.
+
+    //Creates copy in Backing Store
+    if (createCopy(filename) == -1) {
+        perror("failed to open file for create_process");
+        return NULL;
+    }
+
+    //Modifies path
+    char copyPath[100];
+    snprintf(copyPath, 100, "%s/%s", BACKING_STORE_DIR, filename);
+
     FILE *script = fopen(filename, "rt");
     if (!script) {
         perror("failed to open file for create_process");
@@ -66,6 +79,10 @@ struct PCB *create_process_from_FILE(FILE *script) {
     // It's unclear if we should assume it's also limited to 100 for this
     // purpose. If you did assume that, that's OK! We didn't.
     char linebuf[MAX_USER_INPUT];
+    // I assume 300 is large enough: a better alternative would be a linked list
+    // but I'm too lazy to manage a linked list when this array will not be held
+    // for very long
+    size_t page_table_temp[300];
     while (!feof(script)) {
         memset(linebuf, 0, sizeof(linebuf));
         fgets(linebuf, MAX_USER_INPUT, script);
@@ -83,7 +100,17 @@ struct PCB *create_process_from_FILE(FILE *script) {
             // do this on the first iteration only.
             pcb->line_base = index;
         }
+
+        if (pcb->line_count % 3 == 0) {
+            page_table_temp[pcb->line_count/3] = index;
+        }
+
         pcb->line_count++;
+    }
+
+    // Assign useless lines to complete the frame
+    for (int i = pcb->line_count % 3; i > 0; i--) {
+        allocate_line("INVALID");
     }
 
     // We're done with the file, don't forget to close it!
@@ -92,11 +119,19 @@ struct PCB *create_process_from_FILE(FILE *script) {
     // duration should initially match line_count.
     pcb->duration = pcb->line_count;
 
+    // malloc a smaller page_table (this one is carried around in the PCB)
+    size_t *page_table = (size_t *)malloc( (pcb->line_count + 2)/3 * sizeof(size_t));
+    for (int i = 0; i < (pcb->line_count + 2)/3; i++) {
+        page_table[i] = page_table_temp[i];
+    }
+
+    pcb->page_table = page_table;
+
     return pcb;
 }
 
 void free_pcb(struct PCB *pcb) {
-    for (size_t ix = pcb->line_base; ix < pcb->line_base + pcb->line_count; ++ix) {
+    for (size_t ix = pcb->line_base; ix < pcb->line_base + pcb->line_count + (pcb->line_count % 3); ++ix) {
         free_line(ix);
     }
     // Free the process name, but only if it's not the empty string.
@@ -105,4 +140,37 @@ void free_pcb(struct PCB *pcb) {
         free(pcb->name);
     }
     free(pcb);
+}
+
+int createCopy(const char* script) {
+    FILE *p = fopen(script, "rt");
+    if (p == NULL) {
+        return -1;
+    }
+
+    //Create the full path for the copy
+    char copyPath[100];
+    snprintf(copyPath, 100, "%s/%s", BACKING_STORE_DIR, script);
+
+    FILE *copy = fopen(copyPath, "w");
+    if (copy == NULL) {
+        fclose(p);
+        return -1;
+    }
+
+    //Copy p into copy (line by line)
+    char buffer[1000];
+    while (fgets(buffer, sizeof(buffer), p) != NULL) {
+        if (fputs(buffer, copy) == EOF) {
+            fclose(p);
+            fclose(copy);
+            remove(copyPath);
+            return -1;
+        }
+    }
+
+    fclose(p);
+    fclose(copy);
+
+    return 0;
 }

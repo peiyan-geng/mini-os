@@ -3,12 +3,19 @@
 #include <ctype.h> // isspace
 #include <string.h>
 #include <unistd.h> // isatty
+#include <dirent.h>
+#include <sys/stat.h>
 #include "shell.h"
 #include "interpreter.h"
 #include "shellmemory.h"
 
+void delete_directory(const char *path);
+
 // Start of everything
 int main(int argc, char *argv[]) {
+    delete_directory(BACKING_STORE_DIR);    //Deletes previous backing store if present
+    mkdir(BACKING_STORE_DIR, 0755);         //Initializes backing store
+
     printf("Shell version 1.3 created September 2024\n\n");
 
     char prompt = '$';  				// Shell prompt
@@ -106,4 +113,32 @@ int parseInput(const char inp[]) {
         return parseInput(&inp[ix+1]);
     }
     return errorCode;
+}
+
+void delete_directory(const char *path) {
+    DIR *dir = opendir(path);
+    if (!dir) return;
+
+    struct dirent *entry;
+    char file_path[1024];
+
+    // Iterate over all files and directories within the directory
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            continue;
+        }
+
+        snprintf(file_path, sizeof(file_path), "%s/%s", path, entry->d_name);
+
+        if (entry->d_type == DT_DIR) {
+            // If the entry is a directory, recursively delete it
+            delete_directory(file_path);
+        } else {
+            // If the entry is a file, delete it
+            remove(file_path);
+        }
+    }
+
+    closedir(dir);
+    rmdir(path);
 }

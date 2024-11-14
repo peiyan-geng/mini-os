@@ -165,6 +165,7 @@ run SCRIPT.TXT		Executes the file SCRIPT.TXT\n ";
 }
 
 int quit() {
+    delete_directory(BACKING_STORE_DIR);
     printf("Bye!\n");
     exit(0);
 }

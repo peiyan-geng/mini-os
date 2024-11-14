@@ -1,4 +1,5 @@
 #define MEM_SIZE 1000
+#define BACKING_STORE_DIR "backing_store"
 
 void assert_linememory_is_empty(void);
 size_t allocate_line(const char *line);
