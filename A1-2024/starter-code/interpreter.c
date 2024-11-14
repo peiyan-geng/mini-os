@@ -1,154 +1,98 @@
+#ifdef NDEBUG
+#define debug(...)
+#else
+#define debug(...) fprintf(stderr, __VA_ARGS__)
+#endif
+
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h> 
-#include <dirent.h>
-#include <ctype.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <stdint.h>
+#include <ctype.h> // tolower, isdigit
+#include <dirent.h> // scandir
+#include <unistd.h> // chdir
+#include <sys/stat.h> // mkdir
+// for extra challenge:
+#include <sys/types.h> // pid_t
+#include <sys/wait.h> // waitpid
+
+#include "pcb.h"
+#include "queue.h"
+#include "schedule_policy.h"
 #include "shellmemory.h"
 #include "shell.h"
 
-#define MAX_ARGS_SIZE 5
-#define MAX_SET_TOKENS 5
-#define MAX_SCRIPT_LINES 100
-#define SCRIPT_MEMORY_PARTITION_SIZE 1000
-#define SHELL_MEMORY_SIZE 1000
-#define MAX_SCRIPTS 3
-int script_lengths[MAX_SCRIPTS];
+#define true 1
+#define false 0
 
-//PCB singly linked list
-typedef struct PCB { //using uint since we only need positive numbers for the process ID
-    uint32_t pid;
-    uint32_t start_position;
-    uint32_t length;
-    uint32_t program_counter;
-    int partition;
+#define MAX_ARGS_SIZE 7
 
-    int job_length_score;
-
-    struct PCB *next;
-} PCB;
-
-//Instruction count tracker
-typedef struct ProcessStats {
-    uint32_t instructions_executed;
-} ProcessStats;
-
-//Global variables
-static uint32_t next_pid = 1;
-PCB *ready_queue_head = NULL;
-
-//Function prototypes
-int badcommand();
-int badcommandFileDoesNotExist();
-int help();
-int quit();
-int set(char* var, char* value);
-int print(char* var);
-int _run(char* script);
-int run(char* script);
-int my_ls();
-int my_mkdir(char* dirNameVar);
-int my_touch(char* fileName);
-int my_cd(char* dirName);
-
-//PCB function prototypes
-PCB* createPcb(uint32_t start_position, int partition);
-void addToReadyQueue(PCB *pcb);
-void removeFromReadyQueue(PCB *pcb);
-int loadScript(char *script, int partition);
-int createCopy(char* script);
-int executeProcess(PCB *pcb);
-int executeSingleCommand(PCB *pcb);
-void cleanupProcess(PCB *pcb);
-
-//Process management prototypes
-int exec(char *args[], int num_args);
-int fcfs_schedule(PCB *processes[], int num_processes);
-int sjf_schedule(PCB *processes[], int num_processes);
-int rr_schedule(PCB *processes[], int num_processes, int steps);
-int rr_schedule_with_limit(PCB *processes[], int num_processes, int steps_per_iteration, int instruction_limit);
-int aging_schedule(PCB *processes[], int num_processes);
-int exec_background(char *args[], int num_args, char *remaining_input);
-
-void pcb_insertion_sort(PCB *processes[], int num_processes);
-
-//ERRORS
-int badcommand(){
+int badcommand() {
     printf("Unknown Command\n");
     return 1;
 }
 
-int badcommandFileDoesNotExist(){
+int badcommandTooLong() {
+    printf("Bad command: Too many tokens\n");
+    return 2;
+}
+
+// For run command only
+int badcommandFileDoesNotExist() {
     printf("Bad command: File not found\n");
     return 3;
 }
 
-int badcommandspecific(char* msg) {
-    printf("Bad command: %s\n", msg);
-    return 1;
+int badcommandMkdir() {
+    printf("Bad command: my_mkdir\n");
+    return 4;
 }
 
-//Used for set(), concatenates the array of strings into a single one (with spaces seperating them)
-char* ConcatArray(int start, char* str_array[], int length) {
-    char* fullString = (char*)malloc(101 * sizeof(char));
-    strcpy(fullString, str_array[start]);
-    for (int i = start + 1; i < length; i++) {
-        strcat(fullString, " ");
-        strcat(fullString, str_array[i]);
-    }
-
-    return fullString;
+int badcommandCd() {
+    printf("Bad command: my_cd\n");
+    return 5;
 }
 
-int compareNames(const struct dirent **a, const struct dirent **b) {
-    const char *str1 = (*a)->d_name;
-    const char *str2 = (*b)->d_name;
+int help();
+int quit();
+int set(char *var, char *value[], int value_size);
+int print(char *var);
+int echo(char *tok);
+int ls();
+int my_mkdir(char *name);
+int touch(char *path);
+int cd(char *path);
+int run(char *script);
+int my_exec(char *args[], int args_size);
+int spawn(char *argv[], int args_size);
 
-    if (isdigit(str1[0]) && isdigit(str2[0])) {
-        return strcmp(str1, str2);
-    }
+void runSchedule(struct queue *q, const struct schedule_policy *p);
+int badcommandFileDoesNotExist();
 
-    else if (isdigit(str1[0])) return -1;
-    else if (isdigit(str2[0])) return 1;
-
-    int caseInsensitiveCompare = strcasecmp(str1, str2);
-    if (caseInsensitiveCompare != 0) {
-        return caseInsensitiveCompare;
-    }
-
-    return strcmp(str1, str2);
-}
-
-int filterHiddenNames(const struct dirent *dirent) {
-    return dirent->d_name[0] != '.';
-}
-
-int isAlphaNumeric(const char *str) {
-    while (*str) {
-        if (!isalnum((unsigned char)*str)) {
-            return 0; //false
-        }
-        str++;
-    }
-    return 1; //true
-}
-
-//Interpret commands and their arguments
-int interpreter(char* command_args[], int args_size) {
+// Interpret commands and their arguments
+int interpreter(char *command_args[], int args_size) {
     int i;
 
-    if (args_size < 1) {
+    // these bits of debug output were very helpful for debugging
+    // the changes we made to the parser!
+    debug("#args: %d\n", args_size);
+#ifndef NDEBUG
+    for (size_t i = 0; i < args_size; ++i) {
+        debug("  %ld: %s\n", i, command_args[i]);
+    }
+#endif
+
+    if (args_size < 1) { 
+        // this is only even possible because the spec says we shouldn't
+        // just ignore blank lines. In a real implementation,
+        // we would ignore them. (see parseInput in shell.c)
         return badcommand();
-    } 
+    }
+    if (args_size > MAX_ARGS_SIZE) { // this is totally possible though
+        return badcommandTooLong();
+    }
 
-    else if (args_size > 2 + MAX_SET_TOKENS) {
-        //AN UNKNOWN COMMAND WITH >7 TOKENS SHOULD HIT YOU WITH THIS? WHY???
-        return badcommandspecific("Too many tokens");
-    } 
-
-    for (i = 0; i < args_size; i++) { //terminate args at newlines
+    for (i = 0; i < args_size; i++) { // terminate args at newlines
         command_args[i][strcspn(command_args[i], "\r\n")] = 0;
     }
 
@@ -156,1055 +100,529 @@ int interpreter(char* command_args[], int args_size) {
         //help
         if (args_size != 1) return badcommand();
         return help();
-    } 
-
-    else if (strcmp(command_args[0], "quit") == 0) {
+    
+    } else if (strcmp(command_args[0], "quit") == 0) {
         //quit
         if (args_size != 1) return badcommand();
         return quit();
 
-    } 
-
-    else if (strcmp(command_args[0], "set") == 0) {
+    } else if (strcmp(command_args[0], "set") == 0) {
         //set
-        if (args_size < 3) return badcommand();	
-	    if (args_size > 2 + MAX_SET_TOKENS) return badcommandspecific("Too many tokens");
-
-	    //Concatenating the tokens as a single string to avoid modifying set() for now!
-	    char* full_string = ConcatArray(2, command_args, args_size);
-	    int errorCode = set(command_args[1], full_string);
-	    free((void*)full_string);
-	    return errorCode;
-    }
-
-    else if (strcmp(command_args[0], "print") == 0) {
+        if (args_size < 3) return badcommand();
+        if (args_size > 7) return badcommand();	
+        return set(command_args[1], &command_args[2], args_size-2);
+    
+    } else if (strcmp(command_args[0], "print") == 0) {
         if (args_size != 2) return badcommand();
         return print(command_args[1]);
-    
-    }
 
-    else if (strcmp(command_args[0], "_run") == 0) {
+    } else if (strcmp(command_args[0], "echo") == 0) {
         if (args_size != 2) return badcommand();
-        return _run(command_args[1]); 
-    }
+        return echo(command_args[1]);
 
-    else if (strcmp(command_args[0], "run") == 0) {
-        if (args_size != 2) return badcommand();
-        return run(command_args[1]);
-    }
-
-    else if (strcmp(command_args[0], "echo") == 0) { 
-        if (args_size != 2) return badcommand();
-        if (command_args[1][0] == '$'){
-            char value[101];
-            strcpy(value, mem_get_value( &(command_args[1][1]) ));
-
-            if ( strcmp(value, "Variable does not exist") == 0 ) {
-                printf("\n");
-
-            } else printf("%s\n", value);
-        } 
-        else printf("%s\n", command_args[1]); 
-    }
-
-    else if (strcmp(command_args[0], "my_ls") == 0) {
+    } else if (strcmp(command_args[0], "my_ls") == 0) {
         if (args_size != 1) return badcommand();
-        return my_ls();
-    }
+        return ls();
 
-    else if (strcmp(command_args[0], "my_mkdir") == 0) {
+    } else if (strcmp(command_args[0], "my_mkdir") == 0) {
         if (args_size != 2) return badcommand();
         return my_mkdir(command_args[1]);
-    }
 
-    else if (strcmp(command_args[0], "my_touch") == 0) {
+    } else if (strcmp(command_args[0], "my_touch") == 0) {
         if (args_size != 2) return badcommand();
-        return my_touch(command_args[1]);
-    }
+        return touch(command_args[1]);
 
-    else if (strcmp(command_args[0], "my_cd") == 0) {
+    } else if (strcmp(command_args[0], "my_cd") == 0) {
         if (args_size != 2) return badcommand();
-        return my_cd(command_args[1]);
-    }
+        return cd(command_args[1]);
 
-    else if (strcmp(command_args[0], "exec") == 0) {
-        if (args_size < 3) {
-            return badcommandspecific("exec - invalid number of arguments");
-        }
-        
-        //Check if the last argument is #
-        if (strcmp(command_args[args_size - 1], "#") == 0) {
-            
-            //Get remaining input from the shell
-            char remaining_input[MAX_USER_INPUT * MAX_SCRIPT_LINES] = "";
-            char line[MAX_USER_INPUT];
-            
-            while (fgets(line, sizeof(line), stdin) != NULL) {
-                strcat(remaining_input, line);
-            }
-            
-            return exec_background(command_args, args_size - 1, remaining_input);
-        }
-        
-        if (args_size > 5) {
-            return badcommandspecific("exec - invalid number of arguments");
-        }
-        return exec(command_args, args_size);
-    }
+    } else if (strcmp(command_args[0], "run") == 0) {
+        if (args_size != 2) return badcommand();
+        return run(command_args[1]);
+    
+    } else if (strcmp(command_args[0], "exec") == 0) {
+        if (args_size < 2) return badcommand();
+        return my_exec(&command_args[1], args_size - 1);
 
-    else return badcommand();
+    } else if (strcmp(command_args[0], "spawn") == 0) {
+        if (args_size < 2) return badcommand();
+        return spawn(command_args+1, args_size-1);
+
+    } else return badcommand();
 }
-
-//SHELL FUNCTIONS
 
 int help() {
 
-    //note the literal tab characters here for alignment
+    // note the literal tab characters here for alignment
     char help_string[] = "COMMAND			DESCRIPTION\n \
 help			Displays all the commands\n \
 quit			Exits / terminates the shell with “Bye!”\n \
 set VAR STRING		Assigns a value to shell memory\n \
 print VAR		Displays the STRING assigned to VAR\n \
-run SCRIPT.TXT		Executes the file SCRIPT.TXT\n";
-
+run SCRIPT.TXT		Executes the file SCRIPT.TXT\n ";
     printf("%s\n", help_string);
     return 0;
 }
 
 int quit() {
-    printf("Bye!");
-    delete_directory(BACKING_STORE_DIR);
+    printf("Bye!\n");
     exit(0);
 }
 
-int set(char *var, char *value) {
-    char *link = "=";
-
-    /* PART 1: You might want to write code that looks something like this.
-         You should look up documentation for strcpy and strcat.
-
+int set(char *var, char *value[], int value_size) {
+    // precondition: value_size in [1,5]
     char buffer[MAX_USER_INPUT];
-    strcpy(buffer, var);
-    strcat(buffer, link);
-    strcat(buffer, value);
-    */
+    char *space = " ";
 
-    mem_set_value(var, value);
+    strcpy(buffer, value[0]);
+    for (size_t i = 1; i < value_size; i++) {
+        strcat(buffer, space);
+        strcat(buffer, value[i]);
+    }
+
+    mem_set_value(var, buffer);
 
     return 0;
 }
 
 int print(char *var) {
-    printf("%s\n", mem_get_value(var)); 
+    char *value = mem_get_value(var);
+    if (value) {
+        printf("%s\n", value);
+        free(value);
+    } else {
+        printf("Variable does not exist\n");
+    }
     return 0;
 }
 
-int _run(char *script) {
-    int errCode = 0;
-    char line[MAX_USER_INPUT];
-    FILE *p = fopen(script, "rt");  //the program is in a file
-
-    if (p == NULL) {
-        return badcommandFileDoesNotExist();
-    }
-
-    fgets(line, MAX_USER_INPUT-1, p);
-    while (1) {
-        errCode = parseInput(line);	//which calls interpreter()
-        memset(line, 0, sizeof(line));
-        if (feof(p)) {
-            break;
+int echo(char *tok) {
+    int must_free = 0;
+    // is it a var?
+    if (tok[0] == '$') {
+        tok++; // advance pointer, so that tok is now the stuff after '$'
+        tok = mem_get_value(tok);
+        if (tok == NULL) {
+            tok = ""; // must use empty string, can't pass NULL to printf
+        } else {
+            must_free = 1;
         }
-
-        fgets(line, MAX_USER_INPUT-1, p);
     }
 
-    fclose(p);
+    printf("%s\n", tok);
 
-    return errCode;
-}
+    // memory management technically optional for this assignment
+    if (must_free) free(tok);
 
-int run(char *script) {
-    char *args[3];
-    args[0] = "exec";
-    args[1] = script;
-    args[2] = "FCFS"; //Doesn't really matter
-    return exec(args, 3);
-}
-
-int my_ls() {
-    struct dirent **fileList;
-    int count;
-
-    count = scandir(".", &fileList, filterHiddenNames, compareNames);
-
-    if (count < 0) {
-        printf("Could not open current directory\n");
-        return 1;
-    }
-
-    for (int i = 0; i < count; i++) {
-        printf("%s\n", fileList[i]->d_name);
-        free(fileList[i]);
-    }
-
-    free(fileList);
     return 0;
 }
 
-int my_mkdir(char *dirNameVar) {
-    //dirNameVar is a variable
-    if (dirNameVar[0] == '$') {
-        char *dirName = dirNameVar + 1;
-        char *mem_dirName = mem_get_value(dirName);
-        if ((strcmp(mem_dirName, "Variable does not exist") == 0) || !(isAlphaNumeric(mem_dirName))) {
-            return badcommandspecific("my_mkdir");
-        }
-        mkdir(mem_dirName, 0755);
+// We can hide dotfiles in ls using either the filter operand to scandir,
+// or by checking the first character ourselves when we go to print
+// the names. That would work, and is less code, but this is more robust.
+// And this is also better since it won't allocate extra dirents.
+int ls_filter(const struct dirent *d) {
+    if (d->d_name[0] == '.') return 0;
+    return 1;
+}
+
+int ls_compare_char(char a, char b) {
+    // assumption: a,b are both either digits or letters.
+    // If this is not true, the characters will be effectively compared
+    // as ASCII when we do the lower_a - lower_b fallback.
+
+    // if both are digits, compare them
+    if (isdigit(a) && isdigit(b)) {
+        return a - b;
+    }
+    // if only a is a digit, then b isn't, so a wins.
+    if (isdigit(a)) {
+        return -1;
+    }
+ 
+    // lowercase both letters so we can compare their alphabetic position.
+    char lower_a = tolower(a), lower_b = tolower(b);
+    if (lower_a == lower_b) {
+        // a and b are the same letter, possibly in different cases.
+        // If they are really the same letter, this returns 0.
+        // Otherwise, it's negative if A was capital,
+        // and positive if B is capital.
+        return a - b;
+    }
+
+    // Otherwise, compare their alphabetic position by comparing
+    // them at a known case.
+    return lower_a - lower_b;
+}
+
+int ls_compare_str(const char *a, const char *b) {
+    // a simple strcmp implementation that uses ls_compare_char.
+    // We only check if *a is zero, since if *b is zero earlier,
+    // it would've been unequal to *a at that time and we would return.
+    // If *b is zero at the same point or later than *a, we'll exit the
+    // loop and return the correct value with the last comparison.
+
+    while (*a != '\0') {
+        int d = ls_compare_char(*a, *b);
+        if (d != 0) return d;
+        a++, b++;
+    }
+    return ls_compare_char(*a, *b);
+}
+
+int ls_compare(const struct dirent **a, const struct dirent **b) {
+    return ls_compare_str((*a)->d_name, (*b)->d_name);
+}
+
+int ls() {
+    // straight out of the man page examples for scandir
+    // alphasort uses strcoll instead of strcmp,
+    // so we have to implement our own comparator to match the ls spec.
+    // Note that the test cases weren't very picky about the specified order,
+    // so if you just used alphasort with scandir, you should have passed.
+    // This was intentional on our part.
+    struct dirent **namelist;
+    int n;
+
+    n = scandir(".", &namelist, ls_filter, ls_compare);
+    if (n == -1) {
+        // something is catastrophically wrong, just give up.
+        perror("my_ls couldn't scan the directory");
         return 0;
     }
 
-    //dirNameVar is a string
-    if (!isAlphaNumeric(dirNameVar)) {
-        return badcommandspecific("my_mkdir");
+    for (size_t i = 0; i < n; ++i) {
+        printf("%s\n", namelist[i]->d_name);
+        free(namelist[i]);
     }
-
-    mkdir(dirNameVar, 0755);
-    return 0;
-}
-
-int my_touch(char *fileName) {
-    if (!isAlphaNumeric(fileName)) {
-        return badcommandspecific("my_touch");
-    }
-
-    FILE *newFile = fopen(fileName, "w");
-    if (newFile == NULL) {
-        return badcommandspecific("my_touch");
-    }
+    free(namelist);
 
     return 0;
 }
 
-int my_cd(char *dirName) {
-    if (!isAlphaNumeric(dirName)) {
-        return badcommandspecific("my_cd");
+int str_isalphanum(char *name) {
+    for (char c = *name; c != '\0'; c = *++name) {
+        if (!(isdigit(c) || isalpha(c))) return 0;
+    }
+    return 1;
+}
+
+int my_mkdir(char *name) {
+    int must_free = 0;
+
+    debug("my_mkdir: ->%s<-\n", name);
+
+    if (name[0] == '$') {
+        ++name;
+        // lookup name
+        name = mem_get_value(name);
+        debug("  lookup: %s\n", name ? name : "(NULL)");
+        if (name) {
+            // name exists, should free whatever we got
+            must_free = 1;
+        }
+    }
+    if (!name || !str_isalphanum(name)) {
+        // either name doesn't exist, or isn't valid, error.
+        if (must_free) free(name);
+        return badcommandMkdir();
+    }
+    // at this point name is definitely OK
+
+    // 0777 means "777 in octal," aka 511. This value means
+    // "give the new folder all permissions that we can."
+    int result = mkdir(name, 0777);
+
+    if (result) {
+        // description doesn't specify what to do in this case,
+        // (including if the directory already exists)
+        // so we just give an error message on stderr and ignore it.
+        perror("Something went wrong in my_mkdir");
     }
 
-    if (chdir(dirName) != 0) return badcommandspecific("my_cd");
-
+    if (must_free) free(name);
     return 0;
 }
 
-//Process management functions
+int touch(char *path) {
+    // we're told we can assume this.
+    assert(str_isalphanum(path));
+    // if things go wrong, just ignore it.
+    FILE *f = fopen(path, "a");
+    fclose(f);
+    return 0;
+}
 
-/* PCB constructor, malloc'd (Must be freed)
-*  INPUT:
-*   uint32_t start_position: position in the global memory where the PCB will store its commands
-*   int partition: memory partition assigned to the PCB (there can be up to 3 partitions)
-*   Pointer to the newly created PCB
-*/
-PCB* createPcb(uint32_t start_position, int partition) {
-    PCB* new_pcb = (PCB*)malloc(sizeof(PCB));
-    if (new_pcb == NULL) {
+int cd(char *path) {
+    // we're told we can assume this.
+    assert(str_isalphanum(path));
+
+    int result = chdir(path);
+    if (result) {
+        // chdir can fail for several reasons, but the only one we need
+        // to handle here for the spec is the ENOENT reason,
+        // aka Error NO ENTry -- the directory doesn't exist.
+        // Since that's the only one we have to handle, we'll just assume
+        // that that's what happened.
+        // Alternatively, you can check if the directory exists
+        // explicitly first using `stat`. However it is often better to
+        // simply try to use a filesystem resource and then recover when
+        // you can't, rather than trying to validate first. If you validate
+        // first while two users are on the system, there's a race condition!
+        return badcommandCd();
+    }
+    return 0;
+}
+
+void runSchedule(struct queue *q, const struct schedule_policy *policy) {
+    struct PCB *next_pcb = policy->dequeue(q);
+    while (next_pcb) {
+        next_pcb = policy->run_pcb(next_pcb);
+        if (next_pcb) policy->enqueue(q, next_pcb);
+        next_pcb = policy->dequeue(q);
+    }
+}
+
+struct PCB *run_pcb_to_completion(struct PCB *pcb) {
+    while (pcb_has_next_instruction(pcb)) {
+        size_t instr = pcb_next_instruction(pcb);
+        parseInput(get_line(instr));
+    }
+    free_pcb(pcb);
+    return NULL;
+}
+
+struct PCB *run_pcb_for_n_steps(struct PCB *pcb, size_t n) {
+    debug("run n steps: n is %ld\n", n);
+    for (; n && pcb_has_next_instruction(pcb); --n) {
+        parseInput(get_line(pcb_next_instruction(pcb)));
+    }
+    debug("run n steps: looped to %ld\n", n);
+    // The loop runs until either we've done n steps or the pcb is out of
+    // instructions,  whichever happens first. But they might also happen
+    // at the same time, in which case we should still clean up.
+    // So check if there are more instructions, not the value of n.
+    if (pcb_has_next_instruction(pcb)) {
+        return pcb;
+    } else {
+        free_pcb(pcb);
         return NULL;
     }
-
-    new_pcb->pid = next_pid++;
-    new_pcb->start_position = start_position;
-    new_pcb->length = script_lengths[partition];
-    new_pcb->program_counter = 0;
-    new_pcb->partition = partition;
-    new_pcb->job_length_score = new_pcb->length;
-    new_pcb->next = NULL;
-    return new_pcb;
 }
 
-/* PCB constructor, malloc'd (Must be freed)
-*   Makes a shallow copy of the PCB, with program counter at 0
-*  INPUT:
-*   PCB* to_copy: the PCB to be copied
-*   Pointer to the newly created PCB
-*/
-PCB* copyPCB(PCB* to_copy, int partition) {
-    PCB* new_pcb = (PCB*)malloc(sizeof(PCB));
-    if (new_pcb == NULL) {
-        return NULL;
-    }
-
-    new_pcb->pid = next_pid++;
-    new_pcb->start_position = to_copy->start_position;
-    new_pcb->length = to_copy->length;
-    new_pcb->program_counter = 0;
-    new_pcb->partition = partition;
-    new_pcb->job_length_score = new_pcb->length;
-    new_pcb->next = NULL;
-    return new_pcb;
-} 
-
-/* Adds a PCB to the tail of the process queue
-*  INPUT:
-*   PCB *pcb: pcb to be added
-*/
-void addToReadyQueue(PCB *pcb) {
-    if (pcb == NULL) return;
-    
-    if (ready_queue_head == NULL) {
-        ready_queue_head = pcb;
-    } 
-    
-    else {
-        PCB *current = ready_queue_head;
-        while (current->next != NULL) {
-            current = current->next;
-        }
-        current->next = pcb;
-    }
-
-    pcb->next = NULL;
+int run(char *script) {
+    char *args[2] = {script, "FCFS"};
+    return my_exec(args, 2);
 }
 
-/* Removes the specified PCB from the process queue, preserving proper links
-*  If specified PCB is not in the process queue, does nothing
-*  INPUT:
-*   PCB *pcb: pcb to be removed
-*  OUTPUT:
-*   None, modifies process queue
-*/
-void removeFromReadyQueue(PCB *pcb) {
-    if (pcb == NULL || ready_queue_head == NULL) return;
+// These are all global variables because they are not local to any particular
+// call to exec. Once we go into background or into MT mode,
+// the behavior of future calls is affected.
+// Those calls also need to be able to see the existing queue.
+// They could be defined `static` inside my_exec as well, but defining them
+// outside allows the possibility for other functions to also care about
+// the multithreaded/background state. For example, the `quit` function cares
+// about the multithreaded state.
+// Despite the top-level availability of these variables, global state is
+// rather confusing to work with. So functions like runSchedule() above
+// still take these values as arguments so they're easier to track.
+static int multithreaded = false;
+static int background = false;
+static struct queue *q = NULL;
+static const struct schedule_policy *policy = NULL;
 
-    if (ready_queue_head == pcb) {
-        ready_queue_head = ready_queue_head->next;
-        return;
+int my_exec(char *args[], int args_size) {
+    // Two inputs is the minimum. This should be checked above, but sanity:
+    assert(args_size >= 2);
+    // This exec call originates from a backgrounded shell script
+    // if background is already true. We might update background later,
+    // but we need to know if it was true when we started as well.
+    int background_exec = background;
+    // We don't know how many file names were passed, but we do know that
+    // we have to look for specific strings at the end.
+    // We technically have a choice here, because the assignment didn't
+    // specify: is `exec prog1 RR MT` a single program, with RR and MT
+    // policies? Or is it two programs, prog1 and RR, with the invalid
+    // policy name MT?
+    // Obviously, the intent of the description is that policy names,
+    // as well as # and MT are "special" when in the right order and at the
+    // end of the inputs even though they are all valid filenames.
+    // So the only reasonable choice here is to treat it as a single
+    // program, with RR and MT policies.
+    // Of course, we don't test programs named # or MT, so this is a
+    // philosophical point. But the syntax makes # and MT special only
+    // when passed in the right order and as the last inputs.
+    //
+    // So we check for policy names, #, and MT by looking at the end
+    // of the inputs, rather than trying to check for files first.
+
+
+    // We check from the end, so we have to check in reverse order.
+    // Look for MT first.
+    if (strcmp(args[args_size-1], "MT") == 0) {
+        // TODO: if multithreaded was previously false, call function
+        // to initialize multithreaded scheduler here.
+        multithreaded = true;
+        // "remove" MT from the arguments by decrementing args size.
+        args_size--;
     }
-
-    PCB *current = ready_queue_head;
-    while (current->next != NULL && current->next != pcb) {
-        current = current->next;
+    // Now look for #.
+    if (strcmp(args[args_size-1], "#") == 0) {
+        background = true;
+        args_size--; // ditto
     }
-
-    if (current->next == pcb) {
-        current->next = pcb->next;
+    // At this point, there must be at least two arguments;
+    // a filename, and a policy. Similarly there are at most 4.
+    // With the optional # and MT, it was harder
+    // to tell that we were given well-formed input. But now we can check.
+    // (It was safe to check for # and MT because we know there were at
+    // least two arguments at the top, so decrementing args_size twice
+    // was perfectly fine.)
+    if (args_size < 2 || args_size > 4) {
+        return badcommand();
     }
-}
-
-/* Loads a script into the global memory
-*  INPUT:
-*   char *script: name of the file
-*   int partition: memory partition assigned to the script's PCB (there can be up to 3 partitions)
-*  OUTPUT:
-*   If the file failed to open: -1
-*   Else: starting position of the commands in the global memory
-*/
-int loadScript(char *script, int partition) {
-    //Creates copy in Backing Store
-    if (createCopy(script) == -1) return -1;
-
-    //Modifies path
-    char copyPath[100];
-    snprintf(copyPath, 100, "%s/%s", BACKING_STORE_DIR, script);
-
-    FILE *p = fopen(copyPath, "rt");
-    if (p == NULL) {
-        return -1;
-    }
-
-    char line[MAX_USER_INPUT];
-    int lineCount = 0;
-    int start_position = partition * SCRIPT_MEMORY_PARTITION_SIZE;
-
-    while (fgets(line, MAX_USER_INPUT - 1, p) != NULL && lineCount < MAX_SCRIPT_LINES) {
-        size_t len = strlen(line);
-        if (len > 0 && line[len-1] == '\n') {
-            line[len-1] = '\0';
-        }
-
-        char varName[20];
-        snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d_%d", partition, lineCount);
-        mem_set_value(varName, line);
-
-        lineCount++;
-    }
-
-    script_lengths[partition] = lineCount;
-
-    fclose(p);
-    return start_position;
-}
-
-int createCopy(char* script) {
-    FILE *p = fopen(script, "rt");
-    if (p == NULL) {
-        return -1;
-    }
-
-    //Create the full path for the copy
-    char copyPath[100];
-    snprintf(copyPath, 100, "%s/%s", BACKING_STORE_DIR, script);
-
-    FILE *copy = fopen(copyPath, "w");
-    if (copy == NULL) {
-        fclose(p);
-        return -1;
-    }
-
-    //Copy p into copy (line by line)
-    char buffer[1000];
-    while (fgets(buffer, sizeof(buffer), p) != NULL) {
-        if (fputs(buffer, copy) == EOF) {
-            fclose(p);
-            fclose(copy);
-            remove(copyPath);
-            return -1;
-        }
-    }
-
-    fclose(p);
-    fclose(copy);
-
-    return 0;
-}
-
-/* Executes the argument PCB until finished
-*  INPUT:
-*   PCB *pcb: pcb to be executed
-*  OUTPUT:
-*   If execution failed: -1
-*   else: error code of the final command
-*/
-int executeProcess(PCB *pcb) {
-    int errCode = 0;
-    char varName[20];
-    char *scriptLine;
-
-    while (pcb->program_counter < pcb->length) {
-        snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d_%d", pcb->partition, pcb->program_counter);
-        scriptLine = mem_get_value(varName);
-
-        if (strcmp(scriptLine, "Variable does not exist") == 0) {
-            break;
-        }
-
-        if (strlen(scriptLine) > 0) {
-            errCode = parseInput(scriptLine);
-            if (errCode == -1) {
-                return errCode;
-            }
-        }
-
-        pcb->program_counter++;
-    }
-
-    return errCode;
-}
-
-/* Executes a single command from the PCB
-*  INPUT:
-*   PCB *pcb: pcb to be executed
-*  OUTPUT:
-*   If execution failed: -1
-*   else: error code of the executed command
-*/
-int executeSingleCommand(PCB *pcb) {
-    int errCode = 0;
-    char varName[20];
-    char *scriptLine;
-
-    if (pcb->program_counter >= pcb->length) return 2;
-
-    snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d_%d", pcb->partition, pcb->program_counter);
-    scriptLine = mem_get_value(varName);
-
-    if (strcmp(scriptLine, "Variable does not exist") == 0) {
+    // Now the last argument is the policy name.
+    char *policy_name = args[args_size-1];
+    args_size--;
+    // Now the args,args_size array describes exactly the filenames.
+    // We know the policy name now, so retrieve the actual policy.
+    policy = get_policy(policy_name);
+    if (!policy) {
+        printf("Bad command: unknown scheduling policy\n");
         return 1;
     }
 
-    if (strlen(scriptLine) > 0) {
-        errCode = parseInput(scriptLine);
-        pcb->program_counter++;
+    if (!background_exec) {
+        // In this case, we're a top-level exec call. We might be entering
+        // background mode though. In either case, we should reset the
+        // linememory allocator.
+        reset_linememory_allocator();
+        // We also need to allocate a queue to use.
+        // We own this, so we have to be sure to free it later!
+        assert(!q);
+        q = alloc_queue();
+    } else {
+        // In this case, we're an exec call originating from the background.
+        // Ensure that a queue exists.
+        assert(q);
     }
 
-    return errCode;
+    // Create a filename for each process, in order, and enqueue them.
+    // We are allocating PCBs, but enqueue transfers ownership of the PCB
+    // to the queue, so we're not responsible for freeing these.
+    for (int n = 0; n < args_size; ++n) {
+        // Two scripts have the same filename ==> error
+        // ---------------------------------------------
+        // We check if two scripts have the same filename by scanning the
+        // existing queue. We do this because we know assignment 3 is about
+        // memory management and it's likely we're being told to error in
+        // assignment 2 so that in assignment 3 we can implement memory
+        // sharing. Since it's not tested, it doesn't really matter what we do.
+        // We're going to assume that for this check, 'recursive exec'
+        // and multithreading are not involved. This guarantees that all
+        // scheduled processes are visible on the queue while we check
+        // file names. That assumption will hold for assignment 3.
+        // Obviously it doesn't hold in a real OS!
+        // Having a proper process table, rather than only a schedule,
+        // would solve that problem.
+        if (program_already_scheduled(q, args[n])) {
+            printf("Bad command: script named %s already scheduled\n", args[n]);
+            goto cleanup;
+        }
+        struct PCB *pcb = create_process(args[n]);
+        if (!pcb) {
+            printf("Failed to create process\n");
+            goto cleanup;
+        }
+        policy->enqueue(q, pcb);
+    }
+
+    if (background && !background_exec) {
+        // In this case, background mode is enabled but we're a top-level
+        // exec call. Therefore, we're entering background mode.
+
+        // add the rest of the input to a new program:
+        struct PCB *pcb = create_process_from_FILE(stdin);
+        if (!pcb) {
+            printf("Failed to create STDIN process\n");
+            goto cleanup;
+        }
+        // Ensure that this is scheduled first!
+        policy->enqueue_ignoring_priority(q, pcb);
+    }
+
+    if (!background_exec) {
+        // We should only start the scheduler if we are a top-level exec call.
+        // If we are not top-level, it's already running!
+        runSchedule(q, policy);
+        // After the schedule completes, if we were given the # argument,
+        // the exec should never 'return'. When it's done, so is the batch
+        // mode script we are running. Therefore, if we get here without
+        // invoking quit, we should quit.
+        if (background) return quit();
+
+        // If we are a top-level exec call,
+        // we can now release the queue we allocated for scheduling.
+top_level_cleanup:
+        free_queue(q);
+        q = NULL;
+        policy = NULL;
+    }
+
+background_cleanup:
+    return 0;
+
+    // This is an unfortunately common error-handling pattern in C.
+    // Without try-catch-finally as a language feature, there isn't a cleaner
+    // way to handle certain kinds of errors.
+    // This is essentially implementing a 'finally' block that guarantees
+    // the queue allocated for top-level exec calls is freed.
+    // Note that, if this is not a top-level exec call, we will not free
+    // anything at all. That means this program might not behave as expected:
+    //   exec P1 P2 #
+    //   exec P3 P1
+    //   quit
+    // The schedule will end up containing P1, P2, _and_ P3, because the
+    // background exec will refuse to allocate a second PCB for P1 but
+    // will not de-allocate the PCB it already made for P3.
+    // We are told we may handle corner cases however we like, so that's fine.
+cleanup:
+    if (background_exec) goto background_cleanup;
+    else                 goto top_level_cleanup;
 }
 
-/* Clears the global memory occupied by a pcb before freeing it
-*  INPUT:
-*   PCB *pcb: pcb to be cleaned up
-*  OUTPUT:
-*   None
-*/
-void cleanupProcess(PCB *pcb) {
-    if (pcb == NULL) {
-        return;
+int spawn(char *argv[], int args_size) {
+    // Need to make sure we have space to put a null pointer at the end
+    // of args. From the definition of parseInput in shell, we might observe
+    // that there's definitely space to just write one there... but that's
+    // very bad separation of concerns. Instead we just take the time to
+    // copy it here, into an array that we are certain, locally, has space.
+    char *args[MAX_ARGS_SIZE] = {0};
+    // first arg is the thing to execute, it's _also_ going to be args[0].
+    char *file = argv[0];
+
+    assert(args_size <= 6);
+
+    int ix = 0;
+    for ( ; ix < args_size; ++ix) {
+        args[ix] = argv[ix];
+    }
+    args[ix] = NULL;
+
+    pid_t pid = fork();
+    if (pid == -1) {
+        perror("Fork failed");
+    }
+    else if (pid > 0) {
+        int status;
+        waitpid(pid, &status, 0);
+    } else {
+        // we are the child process
+        execvp(file, args);
+        // exec never returns, so we are only here if something went wrong.
+        perror("Exec failed");
+        exit(EXIT_FAILURE);
     }
 
-    for (uint32_t i = 0; i < pcb->length; i++) {
-        char varName[20];
-        snprintf(varName, sizeof(varName), "SCRIPT_LINE_%d_%d", pcb->partition, i);
-        mem_set_value(varName, "");
-    }
-
-    removeFromReadyQueue(pcb);
-    free(pcb);
+    return 0;
 }
-
-/* EXEC COMMAND, processes an exec command and invokes the appropriate processes
-*  INPUT:
-*   char* args[]: Exec Command -> exec file1 [file2 file3] POLICY [#] [MT]
-*   int num_args: number of arguments
-*  OUTPUT:
-*   error code of the executed policy
-*/
-int exec(char *args[], int num_args) {
-    char *policy = args[num_args - 1];
-    int num_programs = num_args - 2;
-
-    if (num_programs < 1 || num_programs > 3) {
-        return badcommandspecific("exec - invalid number of programs (1-3 allowed)");
-    }
-
-    if (strcmp(policy, "FCFS") != 0 && strcmp(policy, "SJF") != 0 && 
-        strcmp(policy, "RR") != 0 && strcmp(policy, "RR30") != 0 && 
-        strcmp(policy, "AGING") != 0) {
-        return badcommandspecific("exec - unsupported scheduling policy");
-    }
-
-    PCB **processes = malloc(num_programs * sizeof(PCB *));
-    if (processes == NULL) {
-        return badcommandspecific("exec - failed to allocate memory for processes");
-    }
-
-    for (int i = 0; i < MAX_SCRIPTS; i++) {
-        script_lengths[i] = 0;
-    }
-
-    ready_queue_head = NULL;
-
-    for (int i = 0; i < num_programs; i++) {
-        //Checks for duplicate program names
-        int match_with = -1;    
-        for (int j = 0; j < i; j++)  {
-            if (strcmp(args[i], args[j]) == 0) {    
-                match_with = j;
-                break;
-            }
-        }
-
-        //If -1, it's the first occurence of the program
-        if (match_with == -1) {
-            int start_position = loadScript(args[i + 1], i);
-            if (start_position < 0) {
-                for (int j = 0; j < i; j++) {
-                    if (processes[j] != NULL) {
-                        cleanupProcess(processes[j]);
-                    }
-                }
-                free(processes);
-                return badcommandFileDoesNotExist();
-            }
-
-            processes[i] = createPcb(start_position, i);
-
-        //If not, then grab the PCB at the index in processes and copy its base and bounds
-        } else {
-            processes[i] = copyPCB(processes[match_with], i);
-        }
-
-        //Makes sure the PCB has been made before adding it to the ready queue
-        if (processes[i] == NULL) {
-                for (int j = 0; j < i; j++) {
-                    if (processes[j] != NULL) {
-                        cleanupProcess(processes[j]);
-                    }
-                }
-                free(processes);
-                return badcommandspecific("exec - failed to create PCB");
-            }
-
-        addToReadyQueue(processes[i]);
-    }
-
-    int result;
-    if (strcmp(policy, "FCFS") == 0) result = fcfs_schedule(processes, num_programs);
-
-    else if (strcmp(policy, "SJF") == 0) result = sjf_schedule(processes, num_programs);
-
-    else if (strcmp(policy, "RR") == 0) result = rr_schedule(processes, num_programs, 2);
-
-    else if (strcmp(policy, "RR30") == 0) result = rr_schedule(processes, num_programs, 30);
-
-    else if (strcmp(policy, "AGING") == 0) result = aging_schedule(processes, num_programs);
-
-    PCB *current = ready_queue_head;
-    while (current != NULL) {
-        PCB *next = current->next;
-        cleanupProcess(current);
-        current = next;
-    }
-
-    free(processes);
-    ready_queue_head = NULL;
-
-    return result;
-}
-
-/* INVOKED BY EXEC: Executes programs in the process queue
-*  using the first come first serve policy: executes the programs
-*  in full in order 
-*  INPUT:
-*   PCB* processes[]: NOT USED
-*   int num_processes: NOT USED
-*  OUTPUT:
-*   If execution failed: -1
-*   else error code of final command executed
-*/
-int fcfs_schedule(PCB *processes[], int num_processes) {
-    int errCode = 0;
-    PCB *current = ready_queue_head;
-
-    while (current != NULL) {
-        errCode = executeProcess(current);
-        if (errCode == -1) break;
-        current = current->next;
-    }
-
-    return errCode;
-}
-
-/* INVOKED BY EXEC: Executes programs in the process queue
-*  using the shortest job first policy: executes the programs
-*  in full in order of their length from shortest to longest
-*  INPUT:
-*   PCB* processes[]: NOT USED
-*   int num_processes: NOT USED
-*  OUTPUT:
-*   If execution failed: -1
-*   else error code of final command executed
-*/
-int sjf_schedule(PCB *processes[], int num_processes) {
-    //Sort processes by length in the queue
-    pcb_insertion_sort(processes, num_processes);  
-    //If sorted, SJF is the same as FCFS
-    return fcfs_schedule(processes, num_processes);
-}
-
-/* INVOKED BY EXEC: Executes programs in the process queue
-*  using the Round Robin policy: executes the programs
-*  each for a given number of commands in order until finished
-*  INPUT:
-*   PCB* processes[]: NOT USED
-*   int num_processes: NOT USED
-*   int steps: amount of commands executed before moving on to next PCB
-*  OUTPUT:
-*   If execution failed: -1
-*   else error code of final command executed
-*/
-int rr_schedule(PCB *processes[], int num_processes, int steps) {
-    int errCode = 0;
-    PCB *current = ready_queue_head;
-    int completed_processes = 0;
-    
-    if (current == NULL) return 0;
-    
-    while (completed_processes < num_processes && errCode != -1) {
-        if (current->program_counter < current->length) {
-            for (int i = 0; i < steps && current->program_counter < current->length; i++) {
-                errCode = executeSingleCommand(current);
-                if (errCode == -1) break;
-            }
-            
-            //Check if process has completed
-            if (current->program_counter >= current->length) {
-                completed_processes++;
-            }
-        }
-        
-        //Simulates Closed Cycle
-        if (current->next == NULL) current = ready_queue_head;
-        else current = current->next;
-    }
-    
-    return errCode;
-}
-
-/* INVOKED BY EXEC: Executes programs in the process queue
-*  using the Round Robin 30 policy: executes the programs
-*  each for a given number of commands in order until intruction
-*  limit is reached.
-*  INPUT:
-*   PCB* processes[]: NOT USED
-*   int num_processes: NOT USED
-*   int steps_per_iteration: amount of commands executed before 
-*   moving on to next PCB
-*   int instruction_limit: maximum amount of commands per PCB
-*  OUTPUT:
-*   If execution failed: -1
-*   else error code of final command executed
-*/
-int rr_schedule_with_limit(PCB *processes[], int num_processes, int steps_per_iteration, int instruction_limit) {
-    int errCode = 0;
-    PCB *current = ready_queue_head;
-    ProcessStats *stats = calloc(num_processes, sizeof(ProcessStats));
-    if (!stats) return -1;
-    
-    while (current != NULL) {
-        //Find process index
-        int proc_i = 0;
-        for (; proc_i < num_processes; proc_i++) {
-            if (processes[proc_i] == current) break;
-        }
-        
-        //Check if process has reached its instruction limit
-        if (stats[proc_i].instructions_executed >= instruction_limit) {
-            if (current->next == NULL) break;
-            current = current->next;
-            continue;
-        }
-        
-        //Execute up to steps_per_iteration steps, while respecting instruction limit
-        int steps_remaining = instruction_limit - stats[proc_i].instructions_executed;
-        int steps_to_execute = (steps_per_iteration < steps_remaining) ? steps_per_iteration : steps_remaining;
-        
-        for (int i = 0; i < steps_to_execute && current->program_counter < current->length; i++) {
-            errCode = executeSingleCommand(current);
-            if (errCode == -1) {
-                free(stats);
-                return errCode;
-            }
-            stats[proc_i].instructions_executed++;
-        }
-        
-        //Check if all processes have reached instruction limit
-        int all_at_limit = 1;
-        for (int i = 0; i < num_processes; i++) {
-            if (stats[i].instructions_executed < instruction_limit) {
-                all_at_limit = 0;
-                break;
-            }
-        }
-        if (all_at_limit) break;
-        
-        //Move to next process
-        if (current->next == NULL) current = ready_queue_head;
-        else current = current->next;
-    }
-    
-    free(stats);
-    return errCode;
-}
-
-/* INVOKED BY EXEC: Executes programs in the process queue
-*  using the first come first serve policy: executes the programs
-*  in full in order 
-*  INPUT:
-*   PCB* processes[]: NOT USED
-*   int num_processes: NOT USED
-*  OUTPUT:
-*   If execution failed: -1
-*   else error code of final command executed
-*/
-int aging_schedule(PCB *processes[], int num_processes) {
-    int errCode = 0;
-    int completed_processes = 0;
-
-    while (completed_processes < num_processes) {
-        //SORTS PROCESSES
-        for (int i = completed_processes; i < num_processes - 1; i++) {
-            int min = i;
-
-            for (int j = i + 1; j < num_processes; j++) {
-                if (processes[min]->job_length_score > processes[j]->job_length_score) min = j;
-            }
-
-            if (i != min) {
-                PCB *temp = processes[i];
-                processes[i] = processes[min];
-                processes[min] = temp;
-            }
-        }
-
-        //Executes head of array (lowest score post-sorting)
-        int executed = completed_processes;
-        errCode = executeSingleCommand(processes[executed]);
-        if (errCode == -1) break;
-        else if (errCode == 2 || processes[executed]->program_counter >= processes[executed]->length) {
-            completed_processes++;
-        }
-
-        //Aging
-        for (int i = executed + 1; i < num_processes; i++) {
-            if (processes[i]->job_length_score > 0) {
-                processes[i]->job_length_score--;
-            }
-        }
-    }
-
-    return errCode;
-}
-
-/* Sorts the PCBs in ascending order of their length using insertion sort
-*  INPUT:
-*   PCB* processes[]: Array of PCBs
-*   int num_processes: length of processes[]
-*  OUTPUT:
-*   None, modifies the array and the process queue to both be sorted
-*/
-void pcb_insertion_sort(PCB *processes[], int num_processes) {
-    // Sort array by length (InsertionSort)
-    for (int i = 0; i < num_processes - 1; i++) {
-        int min = i;
-        for (int j = i; j < num_processes; j++) {
-            if (processes[min]->job_length_score > processes[j]->job_length_score) min = j;
-        }
-
-        if (i == min) continue;
-
-        //Swap
-        PCB *temp = processes[i];
-        processes[i] = processes[min];
-        processes[min] = temp;
-    }
-
-    // Update linked list pointers based on sorted array
-    for (int i = 0; i < num_processes - 1; i++) {
-        processes[i]->next = processes[i+1];
-    }
-
-    processes[num_processes-1]->next = NULL;
-    ready_queue_head = processes[0];
-}
-
-/* Exec in background mode (Does input validation and file loading)
-*  INPUT:
-*   char *args[]: command line exec command
-*   int num_args: length of the exec command
-*   char *remaining_input: the rest of the program after the exec in background mode
-*  OUTPUT:
-*   If execution failed: -1
-*   Else: error code of the final executed command
-*/
-
-int exec_background(char *args[], int num_args, char *remaining_input) {
-    char *policy = args[num_args - 1];
-    int num_programs = num_args - 2;
-
-    if (num_programs < 1 || num_programs > 3) {
-        return badcommandspecific("exec - invalid number of programs (1-3 allowed)");
-    }
-
-    if (strcmp(policy, "FCFS") != 0 && strcmp(policy, "SJF") != 0 && 
-        strcmp(policy, "RR") != 0 && strcmp(policy, "RR30") != 0 && 
-        strcmp(policy, "AGING") != 0) {
-        return badcommandspecific("exec - unsupported scheduling policy");
-    }
-
-    //Allocate memory for pcbs
-    PCB **background_processes = malloc(num_programs * sizeof(PCB *));
-    if (background_processes == NULL) {
-        return badcommandspecific("exec - failed to allocate memory for processes");
-    }
-
-    //Check for duplicate program names
-    for (int i = 1; i <= num_programs; i++) {
-        for (int j = i + 1; j <= num_programs; j++) {
-            if (strcmp(args[i], args[j]) == 0) {
-                free(background_processes);
-                return badcommandspecific("exec - duplicate program names not allowed");
-            }
-        }
-    }
-
-    //Initialize script lengths array
-    for (int i = 0; i < MAX_SCRIPTS; i++) {
-        script_lengths[i] = 0;
-    }
-
-    //Initialize and load all processes
-    ready_queue_head = NULL;
-    for (int i = 0; i < num_programs; i++) {
-        int start_position = loadScript(args[i + 1], i);
-        if (start_position < 0) {
-            //Cleanup on error
-            for (int j = 0; j < i; j++) {
-                if (background_processes[j] != NULL) {
-                    cleanupProcess(background_processes[j]);
-                }
-            }
-            free(background_processes);
-            return badcommandFileDoesNotExist();
-        }
-
-        //Create and add process to ready queue
-        background_processes[i] = createPcb(start_position, i);
-        if (background_processes[i] == NULL) {
-            //Cleanup on error
-            for (int j = 0; j < i; j++) {
-                if (background_processes[j] != NULL) {
-                    cleanupProcess(background_processes[j]);
-                }
-            }
-            free(background_processes);
-            return badcommandspecific("exec - failed to create PCB");
-        }
-
-        addToReadyQueue(background_processes[i]);
-    }
-
-    //Process remaining input commands
-    char *input_copy = strdup(remaining_input);
-    char *current_pos = input_copy;
-    char line[MAX_USER_INPUT];
-    int line_pos = 0;
-    int errCode = 0;
-    
-    //Parse and execute each line of input
-    while (*current_pos != '\0') {
-        //Extract next line
-        line_pos = 0;
-        while (*current_pos != '\0' && *current_pos != '\n') {
-            line[line_pos++] = *current_pos++;
-        }
-
-        if (*current_pos == '\n') {
-            current_pos++;
-        }
-
-        line[line_pos] = '\0';
-
-        //Trim leading whitespace
-        char *trimmed = line;
-        while (*trimmed == ' ' || *trimmed == '\t') trimmed++;
-        if (strlen(trimmed) == 0) {
-            continue;
-        }
-
-        //Parse command arguments
-        char command_copy[MAX_USER_INPUT];
-        strcpy(command_copy, trimmed);
-
-        char *command_args[MAX_ARGS_SIZE];
-        int token_count = 0;
-        char *saveptr;
-        char *token = strtok_r(command_copy, " \t", &saveptr);
-        
-        while (token != NULL && token_count < MAX_ARGS_SIZE) {
-            command_args[token_count] = strdup(token);
-            token_count++;
-            token = strtok_r(NULL, " \t", &saveptr);
-        }
-
-        //Handle nested exec commands
-        if (token_count > 0 && strcmp(command_args[0], "exec") == 0) {
-            if (strcmp(policy, "FCFS") == 0) {
-                errCode = fcfs_schedule(background_processes, num_programs);
-            } 
-
-            else if (strcmp(policy, "SJF") == 0) {
-                errCode = sjf_schedule(background_processes, num_programs);
-            } 
-
-            else if (strcmp(policy, "RR") == 0) {
-                errCode = rr_schedule(background_processes, num_programs, 2);
-            } 
-
-            else if (strcmp(policy, "RR30") == 0) {
-                errCode = rr_schedule_with_limit(background_processes, num_programs, 30, 30);
-            } 
-
-            else if (strcmp(policy, "AGING") == 0) {
-                errCode = aging_schedule(background_processes, num_programs);
-            }
-
-            //Cleanup and handle errors
-            if (errCode == -1) {
-                for (int i = 0; i < num_programs; i++) {
-                    if (background_processes[i] != NULL) {
-                        cleanupProcess(background_processes[i]);
-                    }
-                }
-                for (int i = 0; i < token_count; i++) {
-                    free(command_args[i]);
-                }
-                free(background_processes);
-                free(input_copy);
-                return errCode;
-            }
-
-            //Clean up current processes
-            for (int i = 0; i < num_programs; i++) {
-                if (background_processes[i] != NULL) {
-                    cleanupProcess(background_processes[i]);
-                }
-            }
-            free(background_processes);
-
-            //Execute nested exec command
-            errCode = exec(command_args, token_count);
-            
-            //Final cleanup
-            for (int i = 0; i < token_count; i++) {
-                free(command_args[i]);
-            }
-            free(input_copy);
-            return errCode;
-        }
-
-        //Parse and execute other commands
-        errCode = parseInput(trimmed);
-        if (errCode == -1) {
-            //Cleanup on error
-            for (int i = 0; i < num_programs; i++) {
-                if (background_processes[i] != NULL) {
-                    cleanupProcess(background_processes[i]);
-                }
-            }
-            for (int i = 0; i < token_count; i++) {
-                free(command_args[i]);
-            }
-            free(background_processes);
-            free(input_copy);
-            return errCode;
-        }
-
-        //Free command arguments
-        for (int i = 0; i < token_count; i++) {
-            free(command_args[i]);
-        }
-    }
-
-    //Execute remaining background processes with original policy
-    if (strcmp(policy, "FCFS") == 0) {
-        errCode = fcfs_schedule(background_processes, num_programs);
-    } 
-
-    else if (strcmp(policy, "SJF") == 0) {
-        errCode = sjf_schedule(background_processes, num_programs);
-    } 
-
-    else if (strcmp(policy, "RR") == 0) {
-        errCode = rr_schedule(background_processes, num_programs, 2);
-    } 
-
-    else if (strcmp(policy, "RR30") == 0) {
-        errCode = rr_schedule_with_limit(background_processes, num_programs, 30, 30);
-    } 
-    
-    else if (strcmp(policy, "AGING") == 0) {
-        errCode = aging_schedule(background_processes, num_programs);
-    }
-
-    for (int i = 0; i < num_programs; i++) {
-        if (background_processes[i] != NULL) {
-            cleanupProcess(background_processes[i]);
-        }
-    }
-
-    // Free all processes and shell input
-    free(background_processes);
-    free(input_copy);
-
-    return errCode;
-}
-
-    
