@@ -46,7 +46,7 @@ struct PCB {
     struct PCB *next;
 
     // Page table at the end, the length of which must be determined by 
-    // the PCB constructor
+    // the PCB constructor (malloced seperately)
     size_t *page_table;
 };
 
@@ -66,5 +66,7 @@ struct PCB *create_process_from_FILE(FILE *f);
 //   1. Free all shellmemory used by the process code
 //   2. Free the PCB
 void free_pcb(struct PCB *pcb);
+// Creates deep copy of a PCB but with a fresh PID and without setting next
+struct PCB *copyPCB(struct PCB *pcb);
 
 

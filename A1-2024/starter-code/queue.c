@@ -39,13 +39,14 @@ void free_queue(struct queue *q) {
     free(q);
 }
 
-int program_already_scheduled(struct queue *q, char *name) {
+// Changed to return PCB* in order to be able to copy it in case of a shared name
+struct PCB *program_already_scheduled(struct queue *q, char *name) {
     struct PCB *p = q->head;
     while (p) {
-        if (strcmp(p->name, name) == 0) return 1;
-        p = p->next;
+        if (strcmp(p->name, name) == 0) return p;
+        else p = p->next;
     }
-    return 0;
+    return NULL;
 }
 
 

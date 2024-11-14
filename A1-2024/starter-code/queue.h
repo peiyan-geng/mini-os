@@ -53,7 +53,7 @@ void free_queue(struct queue *q);
 
 // To determine if processes have the same name, we need a way of scanning
 // the queue contents for a given filename.
-int program_already_scheduled(struct queue *q, char *name);
+struct PCB *program_already_scheduled(struct queue *q, char *name);
 
 // This particular function is policy-agnostic, but its interface matches
 // the regular enqueue function just to keep things clean.

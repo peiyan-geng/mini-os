@@ -515,22 +515,16 @@ int my_exec(char *args[], int args_size) {
         // Two scripts have the same filename ==> error
         // ---------------------------------------------
         // We check if two scripts have the same filename by scanning the
-        // existing queue. We do this because we know assignment 3 is about
-        // memory management and it's likely we're being told to error in
-        // assignment 2 so that in assignment 3 we can implement memory
-        // sharing. Since it's not tested, it doesn't really matter what we do.
-        // We're going to assume that for this check, 'recursive exec'
-        // and multithreading are not involved. This guarantees that all
-        // scheduled processes are visible on the queue while we check
-        // file names. That assumption will hold for assignment 3.
-        // Obviously it doesn't hold in a real OS!
-        // Having a proper process table, rather than only a schedule,
-        // would solve that problem.
-        if (program_already_scheduled(q, args[n])) {
-            printf("Bad command: script named %s already scheduled\n", args[n]);
-            goto cleanup;
+        // existing queue. If we find one, copy it 
+        struct PCB *to_copy = program_already_scheduled(q, args[n]);
+        struct PCB *pcb;
+
+        if (!to_copy) {
+            pcb = create_process(args[n]);
+        } else {
+            pcb = copyPCB(to_copy);
         }
-        struct PCB *pcb = create_process(args[n]);
+        
         if (!pcb) {
             printf("Failed to create process\n");
             goto cleanup;

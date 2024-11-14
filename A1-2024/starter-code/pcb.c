@@ -7,6 +7,9 @@
 
 int createCopy(const char* script);
 
+//Moved to global to manage a copyPCB function
+pid fresh_pid = 1;
+
 int pcb_has_next_instruction(struct PCB *pcb) {
     // have next if pc < line_count.
     // Sanity check: count = 0  ==> never have next. Good!
@@ -53,7 +56,6 @@ struct PCB *create_process_from_FILE(FILE *script) {
 
     // The PID is the only weird part. They need to be distinct,
     // so let's use a static counter.
-    static pid fresh_pid = 1;
     pcb->pid = fresh_pid++;
 
     // name should be the empty string, according to doc comment.
@@ -130,6 +132,22 @@ struct PCB *create_process_from_FILE(FILE *script) {
     return pcb;
 }
 
+// Creates a deep copy of a full pcb except for the PID and next
+struct PCB *copyPCB(struct PCB *pcb) {
+    struct PCB *new_pcb = malloc(sizeof(struct PCB));
+    new_pcb->pid = fresh_pid++;
+    new_pcb->name = pcb->name;
+    new_pcb->line_base = pcb->line_base;
+    new_pcb->line_count = pcb->line_count;
+    new_pcb->duration = pcb->duration;
+    
+    // We copy the malloc'd array so that freeing one process doesn't destroy both
+    size_t *page_table = (size_t *)malloc(sizeof(pcb->page_table));
+    memcpy(page_table, pcb->page_table, sizeof(pcb->page_table));
+    
+    return new_pcb;
+}
+
 void free_pcb(struct PCB *pcb) {
     for (size_t ix = pcb->line_base; ix < pcb->line_base + pcb->line_count + (pcb->line_count % 3); ++ix) {
         free_line(ix);
@@ -139,6 +157,9 @@ void free_pcb(struct PCB *pcb) {
     if (strcmp("", pcb->name)) {
         free(pcb->name);
     }
+
+    //Free page table since it was malloced seperately
+    free(pcb->page_table);
     free(pcb);
 }
 
