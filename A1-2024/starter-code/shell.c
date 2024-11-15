@@ -11,12 +11,15 @@
 
 void delete_directory(const char *path);
 
+int x = FRAMESIZE;
+int y = VARMEMSIZE;
+
 // Start of everything
 int main(int argc, char *argv[]) {
     delete_directory(BACKING_STORE_DIR);    //Deletes previous backing store if present
     mkdir(BACKING_STORE_DIR, 0755);         //Initializes backing store
 
-    printf("Shell version 1.3 created September 2024\n\n");
+    printf("Frame Store Size = %d; Variable Store Size = %d\n", x, y);
 
     char prompt = '$';  				// Shell prompt
     char userInput[MAX_USER_INPUT];		// user's input stored here
