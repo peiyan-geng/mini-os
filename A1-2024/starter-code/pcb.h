@@ -1,6 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdio.h> // FILE
+#define MAX_PAGES 100 // Adjust based on maximum expected pages
 
 typedef size_t pid;
 
@@ -48,6 +49,11 @@ struct PCB {
     // Page table at the end, the length of which must be determined by 
     // the PCB constructor (malloced seperately)
     size_t *page_table;
+
+    // Script file specific to PCB (malloced separately)
+    FILE *input_file;
+
+    int max_pages;
 };
 
 // Returns non-zero iff there are more instructions to execute.

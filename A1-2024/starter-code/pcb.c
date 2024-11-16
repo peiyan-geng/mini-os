@@ -17,9 +17,22 @@ int pcb_has_next_instruction(struct PCB *pcb) {
 }
 
 size_t pcb_next_instruction(struct PCB *pcb) {
-    size_t i = pcb->page_table[pcb->pc/3] + (pcb->pc % 3);
+    if (pcb->pc >= pcb->line_count) {
+        // No more instructions
+        return (size_t)(-1);
+    }
+
+    int page_number = pcb->pc / 3;
+    size_t frame_index = pcb->page_table[page_number];
+
+    if (frame_index == (size_t)(-1)) {
+        // Page fault occurs
+        return (size_t)(-1);
+    }
+
+    size_t instruction_index = frame_index + (pcb->pc % 3);
     pcb->pc++;
-    return i;
+    return instruction_index;
 }
 
 struct PCB *create_process(const char *filename) {
@@ -48,6 +61,7 @@ struct PCB *create_process(const char *filename) {
     struct PCB *pcb = create_process_from_FILE(script);
     // Update the pcb name according to the filename we received.
     pcb->name = strdup(filename);
+    return pcb;
 }
 
 struct PCB *create_process_from_FILE(FILE *script) {
@@ -59,7 +73,7 @@ struct PCB *create_process_from_FILE(FILE *script) {
     pcb->pid = fresh_pid++;
 
     // name should be the empty string, according to doc comment.
-    pcb->name = "";
+    pcb->name = ""; // NULL;
     // next should be NULL, according to doc comment.
     pcb->next = NULL;
 
@@ -74,6 +88,7 @@ struct PCB *create_process_from_FILE(FILE *script) {
     // unitialized, which would be catastrophic.
     pcb->line_count = 0;
     pcb->line_base = 0;
+    pcb->input_file = script;
 
     // We're told to assume lines of files are limited to 100 characters.
     // That's all well and good, but for implementing # we need to read
@@ -81,53 +96,47 @@ struct PCB *create_process_from_FILE(FILE *script) {
     // It's unclear if we should assume it's also limited to 100 for this
     // purpose. If you did assume that, that's OK! We didn't.
     char linebuf[MAX_USER_INPUT];
-    // I assume 300 is large enough: a better alternative would be a linked list
-    // but I'm too lazy to manage a linked list when this array will not be held
-    // for very long
-    size_t page_table_temp[300];
-    while (!feof(script)) {
-        memset(linebuf, 0, sizeof(linebuf));
-        fgets(linebuf, MAX_USER_INPUT, script);
 
-        size_t index = allocate_line(linebuf);
-        // If we've run out of memory, clean up the partially-allocated
-        // pcb and return NULL.
-        if (index == (size_t)(-1)) {
+    // **Count total number of lines in the file**
+    size_t total_lines = 0;
+    fseek(pcb->input_file, 0, SEEK_SET);
+    while (fgets(linebuf, MAX_USER_INPUT, pcb->input_file) != NULL) {
+        total_lines++;
+    }
+    pcb->line_count = total_lines;
+
+    // Calculate the required number of pages
+    int max_pages = (pcb->line_count + 2) / 3;
+    pcb->max_pages = max_pages;  // Store max_pages in PCB
+
+    // Allocate page table based on the number of pages
+    pcb->page_table = (size_t *)malloc(sizeof(size_t) * max_pages);
+    if (!pcb->page_table) {
+        perror("Failed to allocate page table");
+        fclose(pcb->input_file);
+        free(pcb);
+        return NULL;
+    }
+
+    // Initialize page table entries to -1
+    for (int i = 0; i < max_pages; i++) {
+        pcb->page_table[i] = (size_t)(-1);
+    }
+
+    // Reset file pointer to the beginning
+    fseek(pcb->input_file, 0, SEEK_SET);
+
+    // Load the first two pages
+    for (int i = 0; i < 2 && i < max_pages; i++) {
+        int retval = load_page(pcb, i);
+        if (retval == -1) {
+            // Handle out of memory
             free_pcb(pcb);
-            fclose(script);
             return NULL;
         }
-
-        if (pcb->line_count == 0) {
-            // do this on the first iteration only.
-            pcb->line_base = index;
-        }
-
-        if (pcb->line_count % 3 == 0) {
-            page_table_temp[pcb->line_count/3] = index;
-        }
-
-        pcb->line_count++;
     }
 
-    // Assign useless lines to complete the frame
-    for (int i = pcb->line_count % 3; i > 0; i--) {
-        allocate_line("INVALID");
-    }
-
-    // We're done with the file, don't forget to close it!
-    fclose(script);
-
-    // duration should initially match line_count.
     pcb->duration = pcb->line_count;
-
-    // malloc a smaller page_table (this one is carried around in the PCB)
-    size_t *page_table = (size_t *)malloc( (pcb->line_count + 2)/3 * sizeof(size_t));
-    for (int i = 0; i < (pcb->line_count + 2)/3; i++) {
-        page_table[i] = page_table_temp[i];
-    }
-
-    pcb->page_table = page_table;
 
     return pcb;
 }
@@ -135,31 +144,54 @@ struct PCB *create_process_from_FILE(FILE *script) {
 // Creates a deep copy of a full pcb except for the PID and next
 struct PCB *copyPCB(struct PCB *pcb) {
     struct PCB *new_pcb = malloc(sizeof(struct PCB));
+    if (new_pcb == NULL) {
+        return NULL; // malloc failed
+    }
     new_pcb->pid = fresh_pid++;
-    new_pcb->name = pcb->name;
+    new_pcb->name = strdup(pcb->name);
     new_pcb->line_base = pcb->line_base;
     new_pcb->line_count = pcb->line_count;
     new_pcb->duration = pcb->duration;
-    
-    // We copy the malloc'd array so that freeing one process doesn't destroy both
-    size_t *page_table = (size_t *)malloc(sizeof(pcb->page_table));
-    memcpy(page_table, pcb->page_table, sizeof(pcb->page_table));
-    
+    new_pcb->pc = pcb->pc; // Copy the pc
+    new_pcb->next = NULL;
+    new_pcb->max_pages = pcb->max_pages;
+
+    new_pcb->page_table = (size_t *)malloc(sizeof(size_t) * new_pcb->max_pages);
+    if (new_pcb->page_table == NULL) {
+        free(new_pcb->name);
+        free(new_pcb);
+        return NULL;
+    }
+    memcpy(new_pcb->page_table, pcb->page_table, sizeof(size_t) * new_pcb->max_pages);
+
+    // Re-open the input file
+    char copyPath[100];
+    snprintf(copyPath, 100, "%s/%s", BACKING_STORE_DIR, pcb->name);
+    FILE *input_file = fopen(copyPath, "rt");
+    if (!input_file) {
+        perror("Failed to open file for copyPCB");
+        free(new_pcb->page_table);
+        free(new_pcb->name);
+        free(new_pcb);
+        return NULL;
+    }
+    new_pcb->input_file = input_file;
+
     return new_pcb;
 }
 
 void free_pcb(struct PCB *pcb) {
-    for (size_t ix = pcb->line_base; ix < pcb->line_base + pcb->line_count + (pcb->line_count % 3); ++ix) {
-        free_line(ix);
-    }
     // Free the process name, but only if it's not the empty string.
-    // The empty name (for the shell input process) was not malloc'd.
     if (strcmp("", pcb->name)) {
         free(pcb->name);
     }
 
     //Free page table since it was malloced seperately
     free(pcb->page_table);
+
+    // Close the input file
+    fclose(pcb->input_file);
+
     free(pcb);
 }
 

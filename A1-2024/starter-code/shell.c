@@ -8,18 +8,19 @@
 #include "shell.h"
 #include "interpreter.h"
 #include "shellmemory.h"
+#include "queue.h"
 
 void delete_directory(const char *path);
 
-int x = FRAMESIZE;
-int y = VARMEMSIZE;
+int frame_size = FRAMESIZE;
+int var_mem_size = VARMEMSIZE;
 
 // Start of everything
 int main(int argc, char *argv[]) {
     delete_directory(BACKING_STORE_DIR);    //Deletes previous backing store if present
     mkdir(BACKING_STORE_DIR, 0755);         //Initializes backing store
 
-    printf("Frame Store Size = %d; Variable Store Size = %d\n", x, y);
+    printf("Frame Store Size = %d; Variable Store Size = %d\n", frame_size, var_mem_size);
 
     char prompt = '$';  				// Shell prompt
     char userInput[MAX_USER_INPUT];		// user's input stored here

@@ -21,6 +21,7 @@
 #include "schedule_policy.h"
 #include "shellmemory.h"
 #include "shell.h"
+#include "interpreter.h"
 
 #define true 1
 #define false 0
@@ -386,8 +387,24 @@ void runSchedule(struct queue *q, const struct schedule_policy *policy) {
 
 struct PCB *run_pcb_to_completion(struct PCB *pcb) {
     while (pcb_has_next_instruction(pcb)) {
-        size_t instr = pcb_next_instruction(pcb);
-        parseInput(get_line(instr));
+        size_t instr_index = pcb_next_instruction(pcb);
+        if (instr_index == (size_t)(-1)) {
+            // Page fault occurred
+            // Handle page fault
+            int page_number = pcb->pc / 3;
+            int page_fault_handled = handle_page_fault(pcb, page_number);
+            if (page_fault_handled == 0) {
+                // Failed to handle page fault
+                return pcb; // Re-enqueue the process
+            } else if (page_fault_handled == -1) {
+                // Process has no more instructions
+                free_pcb(pcb);
+                return NULL;
+            }
+            // Interrupt process and re-enqueue
+            return pcb;
+        }
+        parseInput(get_line(instr_index));
     }
     free_pcb(pcb);
     return NULL;
@@ -396,7 +413,20 @@ struct PCB *run_pcb_to_completion(struct PCB *pcb) {
 struct PCB *run_pcb_for_n_steps(struct PCB *pcb, size_t n) {
     debug("run n steps: n is %ld\n", n);
     for (; n && pcb_has_next_instruction(pcb); --n) {
-        parseInput(get_line(pcb_next_instruction(pcb)));
+        size_t instr_index = pcb_next_instruction(pcb);
+        if (instr_index == (size_t)(-1)) {
+            // Page fault occurred
+            int page_number = pcb->pc / 3;
+            int page_fault_handled = handle_page_fault(pcb, page_number);
+            if (page_fault_handled == -1) {
+                // Process should terminate
+                free_pcb(pcb);
+                return NULL;
+            }
+            // Interrupt process and re-enqueue
+            return pcb;
+        }
+        parseInput(get_line(instr_index));
     }
     debug("run n steps: looped to %ld\n", n);
     // The loop runs until either we've done n steps or the pcb is out of
@@ -429,7 +459,7 @@ int run(char *script) {
 // still take these values as arguments so they're easier to track.
 static int multithreaded = false;
 static int background = false;
-static struct queue *q = NULL;
+struct queue *q = NULL;
 static const struct schedule_policy *policy = NULL;
 
 int my_exec(char *args[], int args_size) {

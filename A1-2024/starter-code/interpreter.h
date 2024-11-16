@@ -2,6 +2,8 @@
 int interpreter(char *command_args[], int args_size);
 int help();
 
+extern struct queue *q;
+
 // Run the given PCB to completion, then clean it up and return NULL.
 // Suitable implementation of schedule_policy::run_pcb.
 struct PCB *run_pcb_to_completion(struct PCB *pcb);
