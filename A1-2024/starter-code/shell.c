@@ -44,8 +44,7 @@ int main(int argc, char *argv[]) {
         if (errorCode == -1) exit(99); // ignore all other errors
 
         if (feof(stdin)) {
-            stdin = fopen("/dev/tty", "r");
-            batch_mode = 0;
+            exit(0);
         }
 
         memset(userInput, 0, sizeof(userInput));
