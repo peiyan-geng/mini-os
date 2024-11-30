@@ -73,7 +73,7 @@ struct PCB *create_process_from_FILE(FILE *script) {
     pcb->pid = fresh_pid++;
 
     // name should be the empty string, according to doc comment.
-    pcb->name = ""; // NULL;
+    pcb->name = "";
     // next should be NULL, according to doc comment.
     pcb->next = NULL;
 

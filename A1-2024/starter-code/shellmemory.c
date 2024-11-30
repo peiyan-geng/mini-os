@@ -40,7 +40,6 @@ struct program_line {
     char *line;
 };
 
-// struct program_line linememory[MEM_SIZE]; //EDIT
 struct program_line linememory[LINEMEM_SIZE];
 
 // We have two choices:
@@ -163,7 +162,6 @@ struct memory_struct {
     char *value;
 };
 
-// struct memory_struct shellmemory[MEM_SIZE]; //EDIT
 struct memory_struct shellmemory[VARMEM_SIZE];
 
 // Helper functions
@@ -180,7 +178,6 @@ int match(char *model, char *var) {
 // Shell memory functions
 
 void mem_init(){ 
-    // for (i = 0; i < MEM_SIZE; i++) {	//EDIT
     for (int i = 0; i < VARMEM_SIZE; i++) {	
         // Include a character that's impossible to type so that
         // we don't mistake an empty entry for an entry named 'none'.
@@ -195,7 +192,6 @@ void mem_init(){
 void mem_set_value(char *var_in, char *value_in) {
     int i;
 
-    // for (i = 0; i < MEM_SIZE; i++) { //EDIT
     for (i = 0; i < VARMEM_SIZE; i++) {
         if (strcmp(shellmemory[i].var, var_in) == 0) {
             free(shellmemory[i].value);
@@ -205,7 +201,6 @@ void mem_set_value(char *var_in, char *value_in) {
     }
 
     //Value does not exist, need to find a free spot.
-    // for (i = 0; i < MEM_SIZE; i++) { //EDIT
     for (i = 0; i < VARMEM_SIZE; i++) {
         if (strcmp(shellmemory[i].var, "none\1") == 0) {
             shellmemory[i].var   = strdup(var_in);
@@ -221,7 +216,6 @@ void mem_set_value(char *var_in, char *value_in) {
 char *mem_get_value(char *var_in) {
     int i;
 
-    // for (i = 0; i < MEM_SIZE; i++) { //EDIT
     for (i = 0; i < VARMEM_SIZE; i++) {
         if (strcmp(shellmemory[i].var, var_in) == 0){
             return strdup(shellmemory[i].value);
